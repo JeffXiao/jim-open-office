@@ -14,8 +14,13 @@
  * the objective moving the wrong way means the start was infeasible
  * (the solver traded objective for feasibility — e.g. minimizing
  * x^2+y^2 from (0, 0) under x+y>=1 moves the objective 0 -> 0.5),
- * not that it was optimal. The only exception is no move at all,
- * caught by the absolute floor above.
+ * not that it was optimal. The only exception is a move so small the
+ * absolute floor treats it as no move at all (|after - before| <=
+ * 1e-9): that floor is checked before direction, so a wrong-way move
+ * within it still counts as already optimal — a 1e-10 drift is
+ * floating-point noise, not a genuine regression, and the note is
+ * about whether the start was already (near-)optimal, not about
+ * whether the last step was perfectly monotonic.
  */
 export type SolverGoal = 'max' | 'min' | 'value';
 
@@ -24,7 +29,6 @@ const RELATIVE_IMPROVEMENT_LIMIT = 0.001;
 
 /** An objective move this small counts as no move at all. */
 const ABSOLUTE_IMPROVEMENT_FLOOR = 1e-9;
-
 export function isEssentiallyOptimal(
     goal: SolverGoal,
     before: number | null,
@@ -38,6 +42,9 @@ export function isEssentiallyOptimal(
         return false;
     }
     // The objective did not move at all (covers a starting value of 0).
+    // This runs before the direction check on purpose: a move within
+    // the floor is noise either way, so even a wrong-way drift this
+    // small still counts as already optimal (see the header).
     if (Math.abs(after - before) <= ABSOLUTE_IMPROVEMENT_FLOOR) {
         return true;
     }
@@ -56,6 +63,9 @@ export function isEssentiallyOptimal(
         improvement = Math.abs(before - target) - Math.abs(after - target);
         reference = Math.abs(before - target);
     }
+    // An improvement that overflowed double precision (e.g. from
+    // -1e308 to 1e308) cannot be judged negligible — it is certainly
+    // not a no-op — so a non-finite improvement is never optimal.
     if (!Number.isFinite(improvement)) {
         return false;
     }
@@ -64,8 +74,16 @@ export function isEssentiallyOptimal(
     if (improvement <= 0) {
         return false;
     }
+    // A zero reference (a Max/Min start of 0, or a Value Of start
+    // already at the target — the latter is unreachable, since it
+    // would have returned at the floor or the wrong-way check above):
+    // there is no relative scale to judge against, so any real
+    // improvement is not negligible.
     if (reference === 0) {
         return improvement <= ABSOLUTE_IMPROVEMENT_FLOOR;
     }
+    // Strict <: an improvement of exactly 0.1% of the reference is a
+    // real improvement, not a negligible one — the boundary is
+    // exclusive by design (see the exact-boundary tests).
     return improvement < RELATIVE_IMPROVEMENT_LIMIT * reference;
 }

@@ -13,8 +13,13 @@
  * the text, the panel's + opens the rule editor (with the fill-color
  * picker Jeff's screenshot shows), a rule added through the debug
  * handle fills the matching cell, editing the rule flips the match,
- * the rule survives a reload (IndexedDB autosave), and deleting it
- * clears the fill.
+ * the rule survives a reload (IndexedDB autosave), deleting it clears
+ * the fill, the CF row sits immediately after Reset in both popups, a
+ * rule built through the panel carries bold/italic/underline/
+ * strikethrough, a text rule built through the panel matches by its
+ * needle, and a custom-formula rule re-evaluates live when its
+ * dependency cell changes (which the headless unit tests cannot show:
+ * the formula engine does not recalculate on edits in that bed).
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -119,6 +124,89 @@ try {
             { timeout: 10000 },
         );
 
+    // The popup menu's rows in DOM order: walk up from the visible CF
+    // row to the container that also holds Reset, then list its visible
+    // item texts. The CF row must come immediately after Reset.
+    const popupMenuOrder = () =>
+        page.evaluate(() => {
+            const cf = [...document.querySelectorAll('span')].find((el) => {
+                if (el.textContent !== 'Conditional formatting…') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            });
+            if (!cf) return null;
+            let node = cf;
+            for (let i = 0; i < 8 && node; i++) {
+                node = node.parentElement;
+                if (
+                    node &&
+                    node.innerText.includes('Reset') &&
+                    node.innerText.includes('Conditional formatting')
+                ) {
+                    break;
+                }
+            }
+            if (!node) return null;
+            const items = [...node.querySelectorAll('span')]
+                .filter((el) => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                })
+                .map((el) => el.textContent.trim())
+                .filter(Boolean);
+            return [...new Set(items)];
+        });
+
+    // The panel's + (add rule) button, by the same coordinates step 2
+    // uses: the small button at the panel's top right.
+    const findPanelPlus = () =>
+        page.evaluate(() => {
+            const els = [...document.querySelectorAll('#univer-container *')].filter((el) => {
+                const r = el.getBoundingClientRect();
+                return (
+                    r.x > 1380 && r.x < 1420 && r.y > 180 && r.y < 260 &&
+                    r.width >= 16 && r.width <= 40 && r.height >= 16 && r.height <= 40
+                );
+            });
+            const el = els.sort(
+                (a, b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width,
+            )[0];
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        });
+
+    // Click a visible button by its text (editor Submit/Cancel) with a
+    // real mouse click — an el.click() from evaluate does not reliably
+    // submit the rule editor.
+    const clickVisibleButton = async (text) => {
+        const loc = page.locator('#univer-container button', { hasText: text });
+        if ((await loc.count()) === 0) return false;
+        await loc.first().click();
+        return true;
+    };
+
+    // Type a needle into the editor's value input (the empty text input
+    // after the Apply Range input). The editor refuses to submit a text
+    // rule with an empty value, so a needle is required even for a
+    // style-only check.
+    const typeNeedle = async (text) => {
+        const at = await page.evaluate(() => {
+            const input = [...document.querySelectorAll('#univer-container input[type="text"]')].find((el) => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && el.value === '' && el.getAttribute('aria-label') === null;
+            });
+            if (!input) return null;
+            const r = input.getBoundingClientRect();
+            return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        });
+        if (!at) return false;
+        await page.mouse.click(at.x, at.y);
+        await page.keyboard.type(text);
+        await page.waitForTimeout(300);
+        return true;
+    };
+
     // 1. The toolbar has no Format button anymore; the entry lives in the
     // fill-color popup. Open the popup from the formatting toolbar's
     // fill-color button (data-u-command is the menu item id). Univer also
@@ -167,6 +255,13 @@ try {
         });
     await waitForOneVisibleCfRow();
     check('fill-color popup shows the Conditional formatting entry', true);
+    // The CF row sits immediately after Reset in the popup menu.
+    const fillMenuOrder = await popupMenuOrder();
+    check(
+        'fill-color popup lists Reset then Conditional formatting…',
+        JSON.stringify(fillMenuOrder) === JSON.stringify(['Reset', 'Conditional formatting…']),
+        JSON.stringify(fillMenuOrder),
+    );
     // The popup is otherwise intact: swatches, More Colors, and Reset.
     const popupText = await page.evaluate(() => document.body.innerText);
     check(
@@ -221,6 +316,12 @@ try {
     await fontButtons.nth(1).click();
     await waitForOneVisibleCfRow();
     check('font-color popup shows the Conditional formatting entry', true);
+    const fontMenuOrder = await popupMenuOrder();
+    check(
+        'font-color popup lists Reset then Conditional formatting…',
+        JSON.stringify(fontMenuOrder) === JSON.stringify(['Reset', 'Conditional formatting…']),
+        JSON.stringify(fontMenuOrder),
+    );
     // The popup is otherwise intact: swatches, More Colors, and Reset.
     const fontPopupText = await page.evaluate(() => document.body.innerText);
     check(
@@ -396,6 +497,205 @@ try {
     );
     check('deleted rule is gone from the list', (await listRules()).length === 0);
     check('deleted rule clears the fill', (await cellMatched('A1')).length === 0);
+
+    // 7. Rules built through the panel itself. The panel may still be
+    // open from step 1, but reopen it through the fill popup the same
+    // way to be sure it is in front.
+    await page.evaluate(() => window.__aiOffice.setCell('A1', 'hello'));
+    await page.evaluate(() => window.__aiOffice.setCell('A2', 3));
+    await fillButtons.nth(1).click();
+    await waitForOneVisibleCfRow();
+    await clickVisibleCfRow();
+    await page.waitForFunction(
+        () => document.body.innerText.includes('Conditional Formatting'),
+        null,
+        { timeout: 10000 },
+    );
+    const plus7a = await findPanelPlus();
+    check('panel + found again for the panel-built rule', plus7a !== null, JSON.stringify(plus7a));
+    if (plus7a !== null) {
+        await page.mouse.click(plus7a.x, plus7a.y);
+        await page.waitForFunction(
+            () => document.body.innerText.includes('Apply Range'),
+            null,
+            { timeout: 10000 },
+        );
+        await page.waitForTimeout(1000);
+        // 7a. Bold / italic / underline / strikethrough: the first four
+        // format icons in the editor's format row (B / I / U / S, then
+        // font color, then fill color — the same row step 2 probed).
+        const formatIcons = await page.evaluate(() => {
+            const icons = [...document.querySelectorAll('#univer-container div')].filter((el) => {
+                const r = el.getBoundingClientRect();
+                return r.x > 1050 && r.y > 540 && r.y < 600 && r.width >= 20 && r.width <= 28 && r.height >= 20 && r.height <= 28;
+            });
+            icons.sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
+            return icons.slice(0, 4).map((el) => {
+                const r = el.getBoundingClientRect();
+                return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+            });
+        });
+        check('four B/I/U/S format icons found in the editor', formatIcons.length === 4, JSON.stringify(formatIcons));
+        for (const icon of formatIcons) {
+            await page.mouse.click(icon.x, icon.y);
+            await page.waitForTimeout(150);
+        }
+        // The default rule is "Text contains", which needs a needle to
+        // submit; 'hello' matches A1.
+        check('needle typed for the B/I/U/S rule', await typeNeedle('hello'));
+        check('editor Submit clicked', await clickVisibleButton('Submit'));
+        await page.waitForFunction(() => window.__aiOffice.listCfRules().length === 1, null, { timeout: 10000 });
+        const panelRule = (await listRules())[0];
+        check(
+            'panel-built rule carries bold, italic, underline, strikethrough',
+            panelRule?.rule?.style?.bl === 1 &&
+                panelRule?.rule?.style?.it === 1 &&
+                panelRule?.rule?.style?.ul?.s === 1 &&
+                panelRule?.rule?.style?.st?.s === 1,
+            JSON.stringify(panelRule?.rule?.style),
+        );
+        // The rule is "Text contains 'hello'", so A1 ('hello') matches
+        // and the verdict carries the bold.
+        await waitForCellMatch('A1', 1);
+        const a1PanelMatch = await cellMatched('A1');
+        check(
+            'panel-built rule matches A1 with bold in the verdict',
+            a1PanelMatch.length === 1 && a1PanelMatch[0].result?.bl === 1,
+            JSON.stringify(a1PanelMatch),
+        );
+        await page.evaluate((id) => window.__aiOffice.deleteCfRule(id), panelRule.cfId);
+        await page.waitForFunction(
+            () => window.__aiOffice.listCfRules().length === 0,
+            null,
+            { timeout: 10000 },
+        );
+        check('panel-built B/I/U/S rule deleted again', (await listRules()).length === 0);
+
+        // 7b. A text rule built through the panel: type the needle into
+        // the editor's value input (the empty text input after the Apply
+        // Range input) and submit.
+        await page.evaluate(() => window.__aiOffice.setCell('A1', 'hello'));
+        await page.evaluate(() => window.__aiOffice.setCell('A2', 'bye'));
+        const plus7b = await findPanelPlus();
+        check('panel + found again for the panel-built text rule', plus7b !== null, JSON.stringify(plus7b));
+        if (plus7b !== null) {
+            await page.mouse.click(plus7b.x, plus7b.y);
+            await page.waitForFunction(
+                () => document.body.innerText.includes('Apply Range'),
+                null,
+                { timeout: 10000 },
+            );
+            await page.waitForTimeout(1000);
+            check('text-needle typed in the editor', await typeNeedle('hello'));
+            check('editor Submit clicked for the text rule', await clickVisibleButton('Submit'));
+            await page.waitForFunction(() => window.__aiOffice.listCfRules().length === 1, null, { timeout: 10000 });
+            const textRule = (await listRules())[0];
+            check(
+                'panel-built rule is Text contains "hello"',
+                textRule?.rule?.subType === 'text' &&
+                    textRule?.rule?.operator === 'containsText' &&
+                    textRule?.rule?.value === 'hello',
+                JSON.stringify(textRule?.rule),
+            );
+            await waitForCellMatch('A1', 1);
+            check('panel text rule matches A1 ("hello")', (await cellMatched('A1')).length === 1);
+            check('panel text rule does not match A2 ("bye")', (await cellMatched('A2')).length === 0);
+            await page.evaluate((id) => window.__aiOffice.deleteCfRule(id), textRule.cfId);
+            await page.waitForFunction(
+                () => window.__aiOffice.listCfRules().length === 0,
+                null,
+                { timeout: 10000 },
+            );
+            check('panel-built text rule deleted again', (await listRules()).length === 0);
+        }
+    }
+
+    // 8. Live re-evaluation in the served app: a custom-formula rule
+    // follows its dependency cell, and a rule on a formula cell follows
+    // recalculation. (The headless unit tests cannot show either: the
+    // formula engine does not recalculate on edits in that bed.)
+    await page.evaluate(() => window.__aiOffice.setCell('A1', 10));
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 3));
+    await page.evaluate(() =>
+        window.__aiOffice.addCfRule({
+            cfId: '',
+            stopIfTrue: false,
+            ranges: [{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 }],
+            rule: {
+                type: 'highlightCell',
+                subType: 'formula',
+                value: '=B1>5',
+                style: { bg: { rgb: '#ff0000' } },
+            },
+        }),
+    );
+    await page.waitForFunction(
+        () => (window.__aiOffice.getCellCf('A1') ?? []).length === 1,
+        null,
+        { timeout: 10000 },
+    );
+    await waitForCellMatch('A1', 0);
+    check('formula rule does not match while B1 = 3', (await cellMatched('A1')).length === 0);
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 9));
+    await waitForCellMatch('A1', 1);
+    check('formula rule matches after B1 becomes 9', (await cellMatched('A1')).length === 1);
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 2));
+    await waitForCellMatch('A1', 0);
+    check('formula rule stops matching after B1 becomes 2', (await cellMatched('A1')).length === 0);
+    const formulaCfId = (await listRules())[0]?.cfId;
+    await page.evaluate((id) => window.__aiOffice.deleteCfRule(id), formulaCfId);
+    await page.waitForFunction(
+        () => window.__aiOffice.listCfRules().length === 0,
+        null,
+        { timeout: 10000 },
+    );
+
+    // 8b. Recalculation: A1 holds =B1*2; a >5 rule follows B1 edits.
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 3));
+    await page.evaluate(() => window.__aiOffice.setCell('A1', '=B1*2'));
+    // The formula calculates asynchronously: wait for the cached value
+    // before asserting it (an immediate read can still show null).
+    await page.waitForFunction(
+        () => window.__aiOffice.inspectCell('A1')?.value === 6,
+        null,
+        { timeout: 10000 },
+    );
+    const a1Formula = await page.evaluate(() => window.__aiOffice.inspectCell('A1'));
+    check(
+        'A1 holds the formula =B1*2 (value 6)',
+        a1Formula?.formula === '=B1*2' && a1Formula?.value === 6,
+        JSON.stringify(a1Formula),
+    );
+    await page.evaluate(() =>
+        window.__aiOffice.addCfRule({
+            cfId: '',
+            stopIfTrue: false,
+            ranges: [{ startRow: 0, endRow: 0, startColumn: 0, endColumn: 0 }],
+            rule: {
+                type: 'highlightCell',
+                subType: 'number',
+                operator: 'greaterThan',
+                value: 5,
+                style: { bg: { rgb: '#ff0000' } },
+            },
+        }),
+    );
+    await waitForCellMatch('A1', 1);
+    check('rule on the formula cell matches while A1 = 6', (await cellMatched('A1')).length === 1);
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 2));
+    await waitForCellMatch('A1', 0);
+    check('rule stops matching after recalculation to A1 = 4', (await cellMatched('A1')).length === 0);
+    await page.evaluate(() => window.__aiOffice.setCell('B1', 3));
+    await waitForCellMatch('A1', 1);
+    check('rule matches again after recalculation to A1 = 6', (await cellMatched('A1')).length === 1);
+    const recalcCfId = (await listRules())[0]?.cfId;
+    await page.evaluate((id) => window.__aiOffice.deleteCfRule(id), recalcCfId);
+    await page.waitForFunction(
+        () => window.__aiOffice.listCfRules().length === 0,
+        null,
+        { timeout: 10000 },
+    );
+    check('live re-evaluation rules cleaned up', (await listRules()).length === 0);
 
     await page.screenshot({ path: path.join(DIR, 'cf-verify.png') });
     check('no page errors or failed requests', errors.length === 0, errors.join('; '));

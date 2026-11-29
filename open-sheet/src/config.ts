@@ -20,7 +20,18 @@ export const CONFIG = Object.freeze({
     /** How long to wait after the last edit before autosaving, in ms. */
     AUTOSAVE_DELAY_MS: 800,
     /** Solver (gradient L-BFGS + quadratic penalty, Nelder-Mead fallback) tuning. */
+    /**
+     * Hard cap on gradient-method iterations. Bounds the worst-case solve
+     * time — every iteration costs sheet evaluations — so a pathological
+     * problem ends instead of grinding. The value is pinned by tests;
+     * no tighter justification is recorded.
+     */
     SOLVER_MAX_ITERATIONS: 10000,
+    /**
+     * Gradient-method convergence tolerance (the default for the
+     * engine's tolerance option). The value is pinned by tests; no
+     * tighter justification is recorded.
+     */
     SOLVER_TOLERANCE: 1e-6,
     /**
      * Gradient method (the GRG path): central-difference step, as a
@@ -53,7 +64,13 @@ export const CONFIG = Object.freeze({
     SOLVER_GRAD_RESIDUAL_TOLERANCE: 1e-5,
     /** L-BFGS memory: how many (s, y) curvature pairs are kept. */
     SOLVER_LBFGS_MEMORY: 5,
-    /** Armijo backtracking line search: halvings, then doublings. */
+    /**
+     * Armijo backtracking line search: halvings, then doublings. The
+     * trial cap bounds how long one search step may hunt; the expansion
+     * cap bounds how far a successful step may double; C1 is the
+     * sufficient-decrease fraction a trial must achieve to be accepted.
+     * The values are pinned by tests; no tighter justification is recorded.
+     */
     SOLVER_LINE_SEARCH_MAX_TRIALS: 20,
     SOLVER_LINE_SEARCH_MAX_EXPANSIONS: 10,
     SOLVER_LINE_SEARCH_C1: 1e-4,
@@ -81,6 +98,12 @@ export const CONFIG = Object.freeze({
      * set well above that gap and well below the observed grind.
      */
     SOLVER_STAGNATION_LIMIT: 5000,
+    /**
+     * Feasibility threshold: a constraint violation at or below this
+     * counts as feasible, and a variable within this of a bound counts
+     * as sitting on it. The value is pinned by tests; no tighter
+     * justification is recorded.
+     */
     SOLVER_FEASIBILITY_TOLERANCE: 1e-6,
     /**
      * Feasibility projection: rounds of alternating cell-rule and
@@ -91,6 +114,13 @@ export const CONFIG = Object.freeze({
      * clamping and scaling pull against each other.
      */
     SOLVER_PROJECTION_ROUNDS: 3,
+    /**
+     * Quadratic-penalty schedule: the starting penalty weight, the factor
+     * it is multiplied by each outer round, and the cap on outer rounds.
+     * Raising the weight pulls the penalized optimum back toward the
+     * feasible set; the round cap bounds the total work. The values are
+     * pinned by tests; no tighter justification is recorded.
+     */
     SOLVER_INITIAL_PENALTY: 1,
     SOLVER_PENALTY_GROWTH: 10,
     SOLVER_MAX_OUTER_ROUNDS: 8,
@@ -106,7 +136,20 @@ export const CONFIG = Object.freeze({
      * feasible, so this guard does not apply.
      */
     SOLVER_MIN_OUTER_ROUNDS_BEFORE_POLISH: 4,
+    /**
+     * Recalculation settle: how many ticks the sheet-backed model waits
+     * for a written cell's formula to recalculate before accepting the
+     * value (Univer recalculates asynchronously, so a read too soon
+     * returns the stale value). The value is pinned by tests; no
+     * tighter justification is recorded.
+     */
     SOLVER_SETTLE_ATTEMPTS: 10,
+    /**
+     * Transfer polish: the evaluation budget for the whole polish phase,
+     * and how many variable pairs are refined per polish step. Both cap
+     * the polish work so it ends promptly once the optimum is found.
+     * The values are pinned by tests; no tighter justification is recorded.
+     */
     SOLVER_POLISH_MAX_EVALUATIONS: 6000,
     SOLVER_POLISH_PAIRS_PER_STEP: 10,
     /**
@@ -119,12 +162,37 @@ export const CONFIG = Object.freeze({
      * optimum is already found, for nothing.
      */
     SOLVER_POLISH_STEP_FLOOR: 2.5e-4,
+    /**
+     * Simplex / polish step sizes: a new trial vertex moves a variable by
+     * this fraction of its current magnitude, or by the fallback when
+     * the variable is zero (a fraction of zero would never move). The
+     * values are pinned by tests; no tighter justification is recorded.
+     */
     SOLVER_STEP_FRACTION: 0.1,
     SOLVER_STEP_FALLBACK: 0.1,
+    /**
+     * UI responsiveness: how many engine steps run per slice before the
+     * app yields back to the browser, so a long solve stays cancellable
+     * and the page stays interactive. The value is pinned by tests; no
+     * tighter justification is recorded.
+     */
     SOLVER_STEPS_PER_SLICE: 10,
+    /**
+     * Objective sentinels: the value a non-finite or unusable evaluation
+     * is replaced with (large enough that it can never win, small enough
+     * to stay finite in arithmetic), the violation recorded for a cell
+     * that cannot be read at all, and the objective magnitude that counts
+     * as unbounded. The values are pinned by tests; no tighter
+     * justification is recorded.
+     */
     SOLVER_NON_FINITE_PENALTY: 1e15,
     SOLVER_MAX_VIOLATION: 1e6,
     SOLVER_UNBOUNDED_VALUE: 1e10,
+    /**
+     * Nelder-Mead simplex coefficients — the textbook defaults: reflect
+     * across the centroid, expand twice as far on a good reflection,
+     * contract and shrink by half. The values are pinned by tests.
+     */
     SOLVER_NM_REFLECTION: 1,
     SOLVER_NM_EXPANSION: 2,
     SOLVER_NM_CONTRACTION: 0.5,

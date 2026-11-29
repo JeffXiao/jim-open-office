@@ -44,7 +44,12 @@ export type SolverParams = {
  */
 export type HiddenDefinedName = XLSX.DefinedName & { Hidden: boolean };
 
-/** Excel's solver_rel codes: 1 = <=, 2 = =, 3 = >=. */
+/**
+ * Excel's solver_rel codes: 1 = <=, 2 = =, 3 = >=. Excel defines further
+ * codes (4/5/6, integer and binary constraints), but they have no entry
+ * here: the solver and dialog only handle <=, = and >=, so integer/binary
+ * constraints are skipped on import and never written.
+ */
 const REL_CODES: Record<string, string> = { '<=': '1', '=': '2', '>=': '3' };
 
 /** Excel's solver_typ codes: 1 = Max, 2 = Min, 3 = Value Of. */
@@ -119,6 +124,10 @@ export function solverParamsToDefinedNames(
         { Name: 'solver_typ', Ref: GOAL_CODES[params.goal], Hidden: true },
         {
             Name: 'solver_val',
+            // solver_val is always written as a number: the importer reads
+            // it with refToNumber, so a non-finite target (or a goal that
+            // is not Value Of) falls back to '0' rather than writing a
+            // string the importer would read as "no target".
             Ref:
                 params.goal === 'value' && Number.isFinite(Number(params.targetValue))
                     ? String(Number(params.targetValue))
@@ -128,6 +137,14 @@ export function solverParamsToDefinedNames(
     ];
     const written: HiddenDefinedName[] = [];
     let writtenCount = 0;
+    // Truncation, not rejection: these parameters come from the live
+    // dialog, so the first 100 constraints are written and the rest
+    // dropped — the file stays valid. The other two sides differ
+    // deliberately: the importer discards a whole model whose stored
+    // count is out of range (extractSolverParams), and the validator
+    // below rejects an over-long stored record outright, because stored
+    // data is untrusted and an over-long record is treated as corrupt
+    // rather than silently shortened.
     const constraints = params.constraints.slice(0, CONFIG.SOLVER_MAX_CONSTRAINTS);
     for (const constraint of constraints) {
         const parsed = parseConstraint(constraint.left, constraint.operator, constraint.right);
@@ -135,10 +152,18 @@ export function solverParamsToDefinedNames(
             continue;
         }
         const rel = REL_CODES[constraint.operator];
+        // Unreachable through the public API: parseConstraint above
+        // already rejected every operator except '<=', '=' and '>=', and
+        // REL_CODES covers exactly those three. Kept as a guard, not
+        // deleted, so the writer never emits a constraint with no rel
+        // code if the operator set ever grows.
         if (rel === undefined) {
             continue;
         }
         const left = absoluteRange(constraint.left);
+        // Unreachable through the public API: parseConstraint already
+        // parsed this left side successfully, so parsing it again here
+        // cannot fail. Kept as a guard for the same reason as above.
         if (left === null) {
             continue;
         }
@@ -152,6 +177,10 @@ export function solverParamsToDefinedNames(
             right = cell === null ? null : `${sheet}!${cell}`;
         }
         if (right === null) {
+            // Unreachable through the public API: a number right side is
+            // always String(value), and a cell right side is built from a
+            // CellRef parseConstraint already validated, so absoluteRange
+            // cannot fail on it. Kept as a guard, not deleted.
             continue;
         }
         writtenCount += 1;
@@ -201,6 +230,10 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
         typeof nonNegative !== 'boolean' ||
         (goal !== 'max' && goal !== 'min' && goal !== 'value') ||
         !Array.isArray(constraints) ||
+        // Rejection, not truncation: a stored record over the limit is
+        // treated as corrupt (stored data is untrusted — it may be stale
+        // or hand-edited), while the writer truncates a live dialog's
+        // constraints to the first 100 instead (solverParamsToDefinedNames).
         constraints.length > CONFIG.SOLVER_MAX_CONSTRAINTS
     ) {
         return null;
@@ -231,6 +264,11 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
         changing,
         nonNegative,
         method:
+            // GRG is the dialog's default method (src/app.ts), so an
+            // unknown stored method falls back to it instead of rejecting
+            // the whole record — the parameters are still usable, just
+            // with the default engine. The match is case-sensitive: only
+            // the exact lowercase names are kept.
             method === 'simplex' || method === 'evolutionary' || method === 'grg'
                 ? method
                 : 'grg',

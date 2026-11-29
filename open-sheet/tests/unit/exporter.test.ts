@@ -276,4 +276,352 @@ describe('snapshotToXlsxWorkbook', () => {
             }).Workbook?.Names,
         ).toBeUndefined();
     });
+
+    it('resolves an absent string style id to no pattern', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: { A1: { v: 0.05, s: 'missing-style' } },
+                    },
+                },
+                styles: {},
+            }),
+        );
+        expect(workbook.Sheets['Sheet1']?.['A1']?.z).toBeUndefined();
+    });
+
+    it('resolves a style entry without a pattern to no pattern', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: {
+                            A1: { v: 0.05, s: 'no-n' },
+                            A2: { v: 0.05, s: 'empty-n' },
+                        },
+                    },
+                },
+                styles: { 'no-n': {}, 'empty-n': { n: {} } },
+            }),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']?.z).toBeUndefined();
+        expect(sheet?.['A2']?.z).toBeUndefined();
+    });
+
+    it('drops a string or boolean cached value on a formula cell', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: {
+                            A1: { v: 'done', f: '=IF(A2>0,"done","no")' },
+                            A2: { v: true, f: '=B1>0' },
+                        },
+                    },
+                },
+            }),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toMatchObject({ t: 'n', f: 'IF(A2>0,"done","no")' });
+        expect(sheet?.['A1']?.v).toBeUndefined();
+        expect(sheet?.['A2']).toMatchObject({ t: 'n', f: 'B1>0' });
+        expect(sheet?.['A2']?.v).toBeUndefined();
+    });
+
+    it('keeps the number format on a formula cell', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot(
+                {
+                    sheets: {
+                        'sheet-1': {
+                            name: 'Sheet1',
+                            cells: { A1: { v: 5, f: '=SUM(A1:A1)', s: 'fmt-1' } },
+                        },
+                    },
+                    styles: { 'fmt-1': { n: { pattern: '0.00%' } } },
+                },
+            ),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toMatchObject({ t: 'n', f: 'SUM(A1:A1)', v: 5 });
+        expect(sheet?.['A1']?.z).toBe('0.00%');
+    });
+
+    it('keeps a formula written without a leading =', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: { A1: { v: 5, f: 'SUM(A1:A2)' } },
+                    },
+                },
+            }),
+        );
+        expect(workbook.Sheets['Sheet1']?.['A1']?.f).toBe('SUM(A1:A2)');
+    });
+
+    it('ignores the number format on a string or boolean cell', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot(
+                {
+                    sheets: {
+                        'sheet-1': {
+                            name: 'Sheet1',
+                            cells: {
+                                A1: { v: 'hello', s: 'fmt-1' },
+                                A2: { v: true, s: 'fmt-1' },
+                            },
+                        },
+                    },
+                    styles: { 'fmt-1': { n: { pattern: '0.00%' } } },
+                },
+            ),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toMatchObject({ t: 's', v: 'hello' });
+        expect(sheet?.['A1']?.z).toBeUndefined();
+        expect(sheet?.['A2']).toMatchObject({ t: 'b', v: true });
+        expect(sheet?.['A2']?.z).toBeUndefined();
+    });
+
+    it('lets a formula win over a null value', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: { A1: { v: null, f: '=A1+1' } },
+                    },
+                },
+            }),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toMatchObject({ t: 'n', f: 'A1+1' });
+        expect(sheet?.['A1']?.v).toBeUndefined();
+    });
+
+    it('ignores a null formula and falls back to the value', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': {
+                        name: 'Sheet1',
+                        cells: { A1: { v: 5, f: null as unknown as string } },
+                    },
+                },
+            }),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toMatchObject({ t: 'n', v: 5 });
+        expect(sheet?.['A1']?.f).toBeUndefined();
+    });
+
+    it('exports a sheet with no cell data as empty with no used range', () => {
+        const snapshot = makeSnapshot({
+            sheets: { 'sheet-1': { name: 'Sheet1', cells: { A1: { v: 1 } } } },
+        });
+        const sheet = snapshot.sheets['sheet-1'] as { cellData: unknown };
+        sheet.cellData = undefined;
+        const workbook = snapshotToXlsxWorkbook(snapshot);
+        expect(workbook.SheetNames).toEqual(['Sheet1']);
+        expect(workbook.Sheets['Sheet1']?.['!ref']).toBeUndefined();
+        expect(
+            Object.keys(workbook.Sheets['Sheet1'] ?? {}).filter(
+                (key) => !key.startsWith('!'),
+            ),
+        ).toEqual([]);
+    });
+
+    it('omits !cols when no column entry has a usable width', () => {
+        const withoutWidth = (columnData: Record<string, { w?: number }>) =>
+            snapshotToXlsxWorkbook(
+                makeSnapshot({
+                    sheets: {
+                        'sheet-1': {
+                            name: 'Sheet1',
+                            cells: { A1: { v: 1 } },
+                            columnData,
+                        },
+                    },
+                }),
+            ).Sheets['Sheet1']?.['!cols'];
+        expect(withoutWidth({ '0': {} })).toBeUndefined();
+        expect(
+            withoutWidth({ '0': { w: '120' as unknown as number } }),
+        ).toBeUndefined();
+        expect(withoutWidth({})).toBeUndefined();
+    });
+
+    it('computes A1 for a single-cell sheet', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': { name: 'Sheet1', cells: { A1: { v: 1 } } },
+                },
+            }),
+        );
+        // encode_range renders a one-cell range as 'A1', not 'A1:A1'.
+        expect(workbook.Sheets['Sheet1']?.['!ref']).toBe('A1');
+    });
+
+    it('still extends the used range for a cell with no usable value', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': { name: 'Sheet1', cells: { A1: { v: null } } },
+                },
+            }),
+        );
+        const sheet = workbook.Sheets['Sheet1'];
+        expect(sheet?.['A1']).toBeUndefined();
+        expect(sheet?.['!ref']).toBe('A1');
+    });
+
+    it('ignores empty row objects when computing the used range', () => {
+        const snapshot = makeSnapshot({
+            sheets: {
+                'sheet-1': { name: 'Sheet1', cells: { A2: { v: 1 } } },
+            },
+        });
+        const sheet = snapshot.sheets['sheet-1'] as { cellData: unknown };
+        sheet.cellData = { '0': {}, '1': { '0': { v: 1 } } };
+        const workbook = snapshotToXlsxWorkbook(snapshot);
+        expect(workbook.Sheets['Sheet1']?.['!ref']).toBe('A1:A2');
+        expect(workbook.Sheets['Sheet1']?.['A2']).toMatchObject({ t: 'n', v: 1 });
+
+        const emptyRows = makeSnapshot({
+            sheets: { 'sheet-1': { name: 'Sheet1', cells: {} } },
+        });
+        (emptyRows.sheets['sheet-1'] as { cellData: unknown }).cellData = { '0': {} };
+        expect(snapshotToXlsxWorkbook(emptyRows).Sheets['Sheet1']?.['!ref']).toBeUndefined();
+    });
+
+    it('falls back to the sheet id when a sheet has no name', () => {
+        const snapshot = makeSnapshot({
+            sheets: { 'sheet-1': { name: 'Sheet1', cells: { A1: { v: 1 } } } },
+        });
+        (snapshot.sheets['sheet-1'] as { name: unknown }).name = undefined;
+        expect(snapshotToXlsxWorkbook(snapshot).SheetNames).toEqual(['sheet-1']);
+    });
+
+    it('writes no defined names when parameters are given but there are no sheets', () => {
+        const snapshot = makeSnapshot({
+            sheets: { 'sheet-1': { name: 'Sheet1', cells: { A1: { v: 1 } } } },
+        });
+        snapshot.sheetOrder = [];
+        const workbook = snapshotToXlsxWorkbook(snapshot, {
+            objective: 'B1',
+            goal: 'max',
+            targetValue: '',
+            changing: 'A1:A2',
+            nonNegative: true,
+            method: 'grg',
+            constraints: [],
+        });
+        expect(workbook.SheetNames).toEqual([]);
+        expect(workbook.Workbook?.Names).toBeUndefined();
+    });
+
+    it('names the first sheet id when the first sheet id has no sheet', () => {
+        // firstSheetName falls back to the sheet id itself, not to
+        // 'Sheet1': the 'Sheet1' default only fires when sheetOrder[0]
+        // is undefined, which cannot happen once the length check above
+        // has passed. Pinned as observed.
+        const snapshot = makeSnapshot({
+            sheets: { 'sheet-1': { name: 'Only', cells: {} } },
+        });
+        snapshot.sheetOrder = ['sheet-missing'];
+        snapshot.sheets = {};
+        const workbook = snapshotToXlsxWorkbook(snapshot, {
+            objective: 'B1',
+            goal: 'max',
+            targetValue: '',
+            changing: 'A1:A2',
+            nonNegative: true,
+            method: 'grg',
+            constraints: [],
+        });
+        expect(workbook.SheetNames).toEqual([]);
+        const byName = new Map(
+            (workbook.Workbook?.Names ?? []).map((entry) => [entry.Name, entry.Ref]),
+        );
+        expect(byName.get('solver_opt')).toBe("'sheet-missing'!$B$1");
+    });
+
+    it('writes Solver names against the first sheet only', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': { name: 'First', cells: { A1: { v: 1 } } },
+                    'sheet-2': { name: 'Second', cells: { A1: { v: 2 } } },
+                },
+            }),
+            {
+                objective: 'B1',
+                goal: 'max',
+                targetValue: '',
+                changing: 'A1:A2',
+                nonNegative: true,
+                method: 'grg',
+                constraints: [],
+            },
+        );
+        const names = workbook.Workbook?.Names ?? [];
+        expect(names.find((entry) => entry.Name === 'solver_opt')?.Ref).toBe(
+            'First!$B$1',
+        );
+        expect(JSON.stringify(names)).not.toContain('Second');
+    });
+
+    it('writes a Value Of goal, non-negative off, and Evolutionary through the exporter', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            makeSnapshot({
+                sheets: {
+                    'sheet-1': { name: 'My Sheet', cells: { A1: { v: 1 } } },
+                },
+            }),
+            {
+                objective: 'B1',
+                goal: 'value',
+                targetValue: '2.5',
+                changing: 'A1:A2',
+                nonNegative: false,
+                method: 'evolutionary',
+                constraints: [],
+            },
+        );
+        const byName = new Map(
+            (workbook.Workbook?.Names ?? []).map((entry) => [entry.Name, entry.Ref]),
+        );
+        expect(byName.get('solver_opt')).toBe("'My Sheet'!$B$1");
+        expect(byName.get('solver_typ')).toBe('3');
+        expect(byName.get('solver_val')).toBe('2.5');
+        expect(byName.get('solver_neg')).toBe('0');
+        expect(byName.get('solver_eng')).toBe('3');
+    });
+
+    it('writes Max and Simplex through the exporter', () => {
+        const workbook = snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), {
+            objective: 'B1',
+            goal: 'max',
+            targetValue: '',
+            changing: 'A1:A2',
+            nonNegative: true,
+            method: 'simplex',
+            constraints: [],
+        });
+        const byName = new Map(
+            (workbook.Workbook?.Names ?? []).map((entry) => [entry.Name, entry.Ref]),
+        );
+        expect(byName.get('solver_typ')).toBe('1');
+        expect(byName.get('solver_val')).toBe('0');
+        expect(byName.get('solver_neg')).toBe('1');
+        expect(byName.get('solver_eng')).toBe('2');
+    });
 });

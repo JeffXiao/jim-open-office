@@ -16,6 +16,11 @@ import { validateStoredSolverParams, type SolverParams } from './solver/params';
 
 function openDatabase(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
+        // Version 1: the first schema — one object store, one key. A future
+        // schema change bumps this version and migrates inside
+        // onupgradeneeded (create the new store / copy the old record over);
+        // the version number is the only thing that makes the browser run
+        // the upgrade path for databases that already exist.
         const request = indexedDB.open(CONFIG.IDB_DB_NAME, 1);
         request.onupgradeneeded = () => {
             if (!request.result.objectStoreNames.contains(CONFIG.IDB_STORE_NAME)) {
@@ -37,7 +42,20 @@ function runTransaction(
                 const tx = db.transaction(CONFIG.IDB_STORE_NAME, mode);
                 const request = task(tx.objectStore(CONFIG.IDB_STORE_NAME));
                 request.onsuccess = () => resolve(request.result);
+                // Both reject paths are needed: a request can fail while its
+                // transaction stays alive (bad key, quota), and a transaction
+                // can fail even when its request succeeded (commit error) —
+                // either one must reject the promise, and whichever fires
+                // first wins because a promise settles only once.
                 request.onerror = () => reject(request.error);
+                // One connection per transaction, closed when it completes:
+                // IndexedDB connections are cheap to reopen and a lingering
+                // open connection blocks a future version upgrade (a version
+                // change waits on every open connection to close first), so
+                // holding one connection for the app's lifetime would stall
+                // migrations. Nothing is closed on the error paths — a
+                // failed transaction never fires oncomplete, and closing
+                // there would mask the rejection.
                 tx.oncomplete = () => db.close();
                 tx.onerror = () => reject(tx.error);
             }),
@@ -50,7 +68,18 @@ export type SavedWorkbook = {
     solverParams: SolverParams | null;
 };
 
-/** True when the value looks like a Univer workbook snapshot. */
+/**
+ * True when the value looks like a Univer workbook snapshot.
+ *
+ * Deliberately loose — sheets plus sheetOrder is all this check needs:
+ * those two fields are the structural core that distinguishes a workbook
+ * snapshot from any other stored object (a params record, a scalar, a
+ * hand-edited value), and the deeper fields are Univer's to interpret
+ * when the snapshot is restored. A stricter check here would reject
+ * snapshots saved by another Univer version, or a plain snapshot whose
+ * optional fields are absent, for no benefit — the restore, not this
+ * guard, is where a malformed snapshot would surface.
+ */
 function isSnapshot(value: unknown): value is IWorkbookData {
     return (
         typeof value === 'object' &&

@@ -9,6 +9,9 @@ import { CONFIG } from './config';
 
 /** The blank workbook the app opens with when nothing is saved. */
 export function buildBlankWorkbookSnapshot(): IWorkbookData {
+    // 100 rows × 26 columns (A–Z): the familiar spreadsheet starting
+    // grid — one screenful of rows and the single-letter columns, with
+    // nothing filled in.
     return {
         id: CONFIG.WORKBOOK_ID,
         name: CONFIG.WORKBOOK_NAME,

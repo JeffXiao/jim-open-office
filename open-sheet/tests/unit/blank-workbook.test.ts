@@ -38,6 +38,61 @@ describe('buildBlankWorkbookSnapshot', () => {
         expect(second).not.toBe(first);
     });
 
+    it('gives the sheet the configured sheet id, and exactly one sheet', () => {
+        const snapshot = buildBlankWorkbookSnapshot();
+        expect(snapshot.sheets[CONFIG.SHEET_ID]?.id).toBe(CONFIG.SHEET_ID);
+        expect(Object.keys(snapshot.sheets)).toEqual([CONFIG.SHEET_ID]);
+    });
+
+    it('keeps every nested object fresh, so deep edits never leak either', () => {
+        const first = buildBlankWorkbookSnapshot();
+        const firstSheet = first.sheets[CONFIG.SHEET_ID];
+        first.name = 'Renamed';
+        first.styles = { 'fmt-1': { n: { pattern: '0.00%' } } };
+        first.sheetOrder.push('another-sheet');
+        if (firstSheet !== undefined) {
+            firstSheet.name = 'Renamed sheet';
+            firstSheet.rowCount = 5;
+            firstSheet.columnCount = 3;
+            firstSheet.cellData = { '0': { '0': { v: 1 } } };
+        }
+        const second = buildBlankWorkbookSnapshot();
+        expect(second.name).toBe(CONFIG.WORKBOOK_NAME);
+        expect(second.styles).toEqual({});
+        expect(second.sheetOrder).toEqual([CONFIG.SHEET_ID]);
+        expect(second.sheets[CONFIG.SHEET_ID]?.name).toBe(CONFIG.SHEET_NAME);
+        expect(second.sheets[CONFIG.SHEET_ID]?.rowCount).toBe(100);
+        expect(second.sheets[CONFIG.SHEET_ID]?.columnCount).toBe(26);
+        expect(second.sheets[CONFIG.SHEET_ID]?.cellData).toEqual({});
+        // Identity, not just equality: no nested object is shared.
+        expect(second.styles).not.toBe(first.styles);
+        expect(second.sheetOrder).not.toBe(first.sheetOrder);
+        expect(second.sheets).not.toBe(first.sheets);
+        expect(second.sheets[CONFIG.SHEET_ID]).not.toBe(firstSheet);
+        expect(second.sheets[CONFIG.SHEET_ID]?.cellData).not.toBe(firstSheet?.cellData);
+    });
+
+    it('has exactly the expected shape — no extra sheet keys', () => {
+        const snapshot = buildBlankWorkbookSnapshot();
+        expect(Object.keys(snapshot).sort()).toEqual([
+            'appVersion',
+            'id',
+            'locale',
+            'name',
+            'sheetOrder',
+            'sheets',
+            'styles',
+        ]);
+        const sheet = snapshot.sheets[CONFIG.SHEET_ID];
+        expect(Object.keys(sheet ?? {}).sort()).toEqual([
+            'cellData',
+            'columnCount',
+            'id',
+            'name',
+            'rowCount',
+        ]);
+    });
+
     it('contains no Sharpe content anywhere — the removal is a hard constraint', () => {
         const snapshot = buildBlankWorkbookSnapshot();
         const text = JSON.stringify(snapshot);

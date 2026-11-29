@@ -200,7 +200,12 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
     }
     const firstSheet = workbook.SheetNames[0] ?? '';
 
-    /** The sheet a ref points at (null when the ref has no sheet prefix). */
+    /**
+     * The sheet a ref points at (null when the ref has no sheet prefix).
+     * Split at the LAST '!': a quoted sheet name may itself contain '!'
+     * (e.g. 'A!B'!$B$1), so the first '!' could be inside the name and
+     * only the last one separates the sheet from the address.
+     */
     const sheetOf = (ref: string): string | null => {
         const bang = ref.lastIndexOf('!');
         if (bang < 0) {
@@ -245,7 +250,13 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
         const end = `${indexToColumnLetters(range.end.col)}${range.end.row + 1}`;
         return start === end ? start : `${start}:${end}`;
     };
-    /** A ref that is a plain number (solver_typ, solver_val, ...), or null. */
+    /**
+     * A ref that is a plain number (solver_typ, solver_val, ...), or null.
+     * These names hold bare constants, not cell addresses — Excel writes
+     * solver_typ as the Ref string '1' itself — so the Ref is parsed as
+     * a number directly. A real cell ref ('Sheet1!$A$1') is not a number
+     * and yields null instead of being dereferenced.
+     */
     const refToNumber = (ref: string | undefined): number | null => {
         if (ref === undefined) {
             return null;
@@ -271,12 +282,25 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
             : '';
     const constraints: ImportedSolverParams['constraints'] = [];
     const count = refToNumber(byName.get('solver_num'));
+    // An out-of-range count discards the whole model — a different policy
+    // from the other two sides, deliberately: the writer truncates a live
+    // dialog's constraints to the first 100 (solverParamsToDefinedNames),
+    // and the validator rejects an over-long stored record outright
+    // (validateStoredSolverParams). Neither fits here: the count is the
+    // file's own claim about how many solver_lhsN entries belong to the
+    // model, and a claim outside 0..SOLVER_MAX_CONSTRAINTS gives no
+    // trustworthy bound on which entries are real, so there is no partial
+    // model to keep — the dialog keeps its defaults instead.
     if (
         count !== null &&
         (!Number.isSafeInteger(count) || count < 0 || count > CONFIG.SOLVER_MAX_CONSTRAINTS)
     ) {
         return null;
     }
+    // Excel defines further rel codes (4/5/6, integer and binary
+    // constraints), but they have no entry here: this solver and dialog
+    // only handle <=, = and >=, so such constraints are skipped below
+    // instead of being forced into an operator they are not.
     const relOperators: Record<number, string> = { 1: '<=', 2: '=', 3: '>=' };
     if (count !== null) {
         for (let index = 1; index <= count; index++) {
@@ -310,6 +334,10 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
         }
     }
     const neg = refToNumber(byName.get('solver_neg'));
+    // Absent means the file never recorded the flag, and the dialog's own
+    // default is non-negative on (src/app.ts), so an older file without
+    // the flag imports with the dialog's default rather than silently
+    // turning the constraint off.
     const nonNegative = neg === null ? true : neg !== 0;
     const eng = refToNumber(byName.get('solver_eng'));
     const method = eng === 2 ? 'simplex' : eng === 3 ? 'evolutionary' : 'grg';

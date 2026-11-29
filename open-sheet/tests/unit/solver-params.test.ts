@@ -146,6 +146,155 @@ describe('solverParamsToDefinedNames', () => {
         const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
         expect(byName.get('solver_eng')).toBe('1');
     });
+
+    it('writes no names for an invalid goal', () => {
+        const params = { ...jeffsParams(), goal: 'sideways' } as unknown as SolverParams;
+        expect(solverParamsToDefinedNames(params, 'Sheet1')).toEqual([]);
+    });
+
+    it('writes 0 for a Value Of target that is not a finite number', () => {
+        const solverVal = (targetValue: string) => {
+            const params: SolverParams = {
+                ...jeffsParams(),
+                goal: 'value',
+                targetValue,
+            };
+            const names = solverParamsToDefinedNames(params, 'Sheet1');
+            return new Map(names.map((entry) => [entry.Name, entry.Ref])).get('solver_val');
+        };
+        expect(solverVal('abc')).toBe('0');
+        expect(solverVal('Infinity')).toBe('0');
+    });
+
+    it("normalises the target value ('2.50' → '2.5')", () => {
+        const solverVal = (targetValue: string) => {
+            const params: SolverParams = {
+                ...jeffsParams(),
+                goal: 'value',
+                targetValue,
+            };
+            const names = solverParamsToDefinedNames(params, 'Sheet1');
+            return new Map(names.map((entry) => [entry.Name, entry.Ref])).get('solver_val');
+        };
+        expect(solverVal('2.50')).toBe('2.5');
+        expect(solverVal('0.50')).toBe('0.5');
+    });
+
+    it('writes solver_num 0 when there are no constraints', () => {
+        const names = solverParamsToDefinedNames(
+            { ...jeffsParams(), constraints: [] },
+            'Sheet1',
+        );
+        const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
+        expect(byName.get('solver_num')).toBe('0');
+        expect(names.some((entry) => entry.Name.startsWith('solver_lhs'))).toBe(false);
+    });
+
+    it('truncates to the first 100 constraints', () => {
+        const params: SolverParams = {
+            ...jeffsParams(),
+            constraints: Array.from({ length: 101 }, (_, index) => ({
+                left: `A${index + 1}`,
+                operator: '<=',
+                right: '1',
+            })),
+        };
+        const names = solverParamsToDefinedNames(params, 'Sheet1');
+        const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
+        expect(byName.get('solver_num')).toBe('100');
+        expect(byName.get('solver_lhs100')).toBe('Sheet1!$A$100');
+        expect(byName.has('solver_lhs101')).toBe(false);
+    });
+
+    it('skips a left side over 1000 cells but keeps exactly 1000', () => {
+        const params: SolverParams = {
+            ...jeffsParams(),
+            constraints: [
+                { left: 'A1:A1001', operator: '<=', right: '1' },
+                { left: 'A1:A1000', operator: '<=', right: '1' },
+            ],
+        };
+        const names = solverParamsToDefinedNames(params, 'Sheet1');
+        const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
+        expect(byName.get('solver_num')).toBe('1');
+        expect(byName.get('solver_lhs1')).toBe('Sheet1!$A$1:$A$1000');
+    });
+
+    it('writes a cell right side as a sheet ref', () => {
+        const params: SolverParams = {
+            ...jeffsParams(),
+            constraints: [{ left: 'C1', operator: '=', right: 'D1' }],
+        };
+        const names = solverParamsToDefinedNames(params, 'Sheet1');
+        const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
+        expect(byName.get('solver_rhs1')).toBe('Sheet1!$D$1');
+    });
+
+    it('writes Evolutionary as eng 3 and non-negative off as neg 0', () => {
+        const params: SolverParams = {
+            ...jeffsParams(),
+            method: 'evolutionary',
+            nonNegative: false,
+        };
+        const names = solverParamsToDefinedNames(params, 'Sheet1');
+        const byName = new Map(names.map((entry) => [entry.Name, entry.Ref]));
+        expect(byName.get('solver_eng')).toBe('3');
+        expect(byName.get('solver_neg')).toBe('0');
+    });
+
+    it('emits names in a fixed order', () => {
+        const names = solverParamsToDefinedNames(jeffsParams(), 'Sheet1');
+        expect(names.map((entry) => entry.Name)).toEqual([
+            'solver_opt',
+            'solver_adj',
+            'solver_typ',
+            'solver_val',
+            'solver_num',
+            'solver_lhs1',
+            'solver_rel1',
+            'solver_rhs1',
+            'solver_lhs2',
+            'solver_rel2',
+            'solver_rhs2',
+            'solver_lhs3',
+            'solver_rel3',
+            'solver_rhs3',
+            'solver_neg',
+            'solver_eng',
+        ]);
+    });
+
+    it('quotes a digit-start sheet name', () => {
+        const names = solverParamsToDefinedNames(jeffsParams(), '1Sheet');
+        expect(names.find((entry) => entry.Name === 'solver_opt')?.Ref).toBe(
+            "'1Sheet'!$BM$60",
+        );
+    });
+
+    it('doubles an apostrophe in a sheet name', () => {
+        const names = solverParamsToDefinedNames(jeffsParams(), "O'Brien");
+        expect(names.find((entry) => entry.Name === 'solver_opt')?.Ref).toBe(
+            "'O''Brien'!$BM$60",
+        );
+    });
+
+    it('quotes sheet names with other non-identifier characters', () => {
+        const optRef = (sheetName: string) =>
+            solverParamsToDefinedNames(jeffsParams(), sheetName).find(
+                (entry) => entry.Name === 'solver_opt',
+            )?.Ref;
+        expect(optRef('Data-1')).toBe("'Data-1'!$BM$60");
+        expect(optRef('A/B')).toBe("'A/B'!$BM$60");
+    });
+
+    it('quotes an empty sheet name and leaves a dotted name unquoted', () => {
+        const optRef = (sheetName: string) =>
+            solverParamsToDefinedNames(jeffsParams(), sheetName).find(
+                (entry) => entry.Name === 'solver_opt',
+            )?.Ref;
+        expect(optRef('')).toBe("''!$BM$60");
+        expect(optRef('Sheet.1')).toBe('Sheet.1!$BM$60');
+    });
 });
 
 describe('validateStoredSolverParams', () => {
@@ -208,5 +357,149 @@ describe('validateStoredSolverParams', () => {
         expect(
             validateStoredSolverParams({ ...jeffsParams(), method: 'quantum' }),
         ).toEqual({ ...jeffsParams(), method: 'grg' });
+    });
+
+    it('rejects a non-string or missing changing, targetValue, method, nonNegative, or constraints', () => {
+        expect(validateStoredSolverParams({ ...jeffsParams(), changing: 42 })).toBeNull();
+        expect(validateStoredSolverParams({ ...jeffsParams(), targetValue: 42 })).toBeNull();
+        expect(validateStoredSolverParams({ ...jeffsParams(), method: 42 })).toBeNull();
+        expect(validateStoredSolverParams({ ...jeffsParams(), objective: 42 })).toBeNull();
+        expect(
+            validateStoredSolverParams({ ...jeffsParams(), nonNegative: 'yes' }),
+        ).toBeNull();
+        const { changing, ...noChanging } = jeffsParams();
+        void changing;
+        expect(validateStoredSolverParams(noChanging)).toBeNull();
+        const { targetValue, ...noTarget } = jeffsParams();
+        void targetValue;
+        expect(validateStoredSolverParams(noTarget)).toBeNull();
+        const { method, ...noMethod } = jeffsParams();
+        void method;
+        expect(validateStoredSolverParams(noMethod)).toBeNull();
+        const { nonNegative, ...noNeg } = jeffsParams();
+        void nonNegative;
+        expect(validateStoredSolverParams(noNeg)).toBeNull();
+        const { constraints, ...noConstraints } = jeffsParams();
+        void constraints;
+        expect(validateStoredSolverParams(noConstraints)).toBeNull();
+    });
+
+    it('rejects non-record top-level values', () => {
+        expect(validateStoredSolverParams(42)).toBeNull();
+        expect(validateStoredSolverParams(true)).toBeNull();
+        expect(validateStoredSolverParams(undefined)).toBeNull();
+        expect(validateStoredSolverParams(() => ({}))).toBeNull();
+    });
+
+    it('drops extra unknown fields', () => {
+        const result = validateStoredSolverParams({
+            ...jeffsParams(),
+            extra: 'x',
+            count: 3,
+        });
+        expect(result).not.toBeNull();
+        expect(result).toEqual(jeffsParams());
+        expect('extra' in (result ?? {})).toBe(false);
+    });
+
+    it('accepts exactly 100 constraints', () => {
+        const stored: SolverParams = {
+            ...jeffsParams(),
+            constraints: Array.from(
+                { length: CONFIG.SOLVER_MAX_CONSTRAINTS },
+                (_, index) => ({
+                    left: `A${index + 1}`,
+                    operator: '<=',
+                    right: '1',
+                }),
+            ),
+        };
+        expect(validateStoredSolverParams(stored)?.constraints).toHaveLength(100);
+    });
+
+    it('skips non-record constraint entries', () => {
+        const stored = {
+            ...jeffsParams(),
+            constraints: [
+                null,
+                'A1<=1',
+                42,
+                { left: 'C1', operator: '<=', right: '1' },
+            ],
+        };
+        expect(validateStoredSolverParams(stored)).toEqual({
+            ...jeffsParams(),
+            constraints: [{ left: 'C1', operator: '<=', right: '1' }],
+        });
+    });
+
+    it('skips constraint entries with missing or non-string fields', () => {
+        const stored = {
+            ...jeffsParams(),
+            constraints: [
+                { left: 'A1', operator: '<=', right: 1 },
+                { operator: '<=', right: '1' },
+                { left: 'A1', right: '1' },
+                { left: 'C1', operator: '<=', right: '1' },
+            ],
+        };
+        expect(validateStoredSolverParams(stored)).toEqual({
+            ...jeffsParams(),
+            constraints: [{ left: 'C1', operator: '<=', right: '1' }],
+        });
+    });
+
+    it('keeps a cell right side and an = operator', () => {
+        const stored = {
+            ...jeffsParams(),
+            constraints: [{ left: 'C1', operator: '=', right: 'D1' }],
+        };
+        expect(validateStoredSolverParams(stored)).toEqual({
+            ...jeffsParams(),
+            constraints: [{ left: 'C1', operator: '=', right: 'D1' }],
+        });
+    });
+
+    it('drops a left side over 1000 cells but keeps exactly 1000', () => {
+        const stored = {
+            ...jeffsParams(),
+            constraints: [
+                { left: 'A1:A1001', operator: '<=', right: '1' },
+                { left: 'A1:A1000', operator: '<=', right: '1' },
+            ],
+        };
+        expect(validateStoredSolverParams(stored)).toEqual({
+            ...jeffsParams(),
+            constraints: [{ left: 'A1:A1000', operator: '<=', right: '1' }],
+        });
+    });
+
+    it('preserves simplex and evolutionary methods', () => {
+        expect(
+            validateStoredSolverParams({ ...jeffsParams(), method: 'simplex' }),
+        ).toMatchObject({ method: 'simplex' });
+        expect(
+            validateStoredSolverParams({ ...jeffsParams(), method: 'evolutionary' }),
+        ).toMatchObject({ method: 'evolutionary' });
+    });
+
+    it('treats method names case-sensitively', () => {
+        // 'SIMPLEX' is not the exact lowercase name, so it falls back to
+        // GRG rather than being kept as simplex.
+        expect(
+            validateStoredSolverParams({ ...jeffsParams(), method: 'SIMPLEX' }),
+        ).toMatchObject({ method: 'grg' });
+        expect(
+            validateStoredSolverParams({ ...jeffsParams(), method: 'Evolutionary' }),
+        ).toMatchObject({ method: 'grg' });
+    });
+
+    it('does not validate the target value', () => {
+        const stored: SolverParams = {
+            ...jeffsParams(),
+            goal: 'value',
+            targetValue: 'abc',
+        };
+        expect(validateStoredSolverParams(stored)).toEqual(stored);
     });
 });

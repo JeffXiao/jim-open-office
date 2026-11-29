@@ -37,7 +37,13 @@ export type SolverConstraint = {
     right: ConstraintRight;
 };
 
-/** 'A' -> 0, 'Z' -> 25, 'AA' -> 26. */
+/**
+ * 'A' -> 0, 'Z' -> 25, 'AA' -> 26.
+ *
+ * Each letter is 1-based (A counts as 1, not 0 — otherwise 'A' and 'AA'
+ * would collide), so the running total is shifted down by 1 only once,
+ * at the end, instead of per letter.
+ */
 export function columnLettersToIndex(letters: string): number {
     let index = 0;
     for (const char of letters.toUpperCase()) {
@@ -46,7 +52,14 @@ export function columnLettersToIndex(letters: string): number {
     return index - 1;
 }
 
-/** 0 -> 'A', 25 -> 'Z', 26 -> 'AA'. */
+/**
+ * 0 -> 'A', 25 -> 'Z', 26 -> 'AA'.
+ *
+ * The mirror of columnLettersToIndex: the index is shifted up by 1
+ * first because the letter digits are 1-based, and each step takes
+ * (value - 1) so that 'Z' (remainder 25) carries correctly into 'AA'
+ * instead of producing a zero digit, which this alphabet has no symbol for.
+ */
 export function indexToColumnLetters(index: number): string {
     let letters = '';
     let value = index + 1;
@@ -137,7 +150,16 @@ export function rangeSize(range: RangeRef): number {
     );
 }
 
-/** Parse a constraint's right side: a number, or a cell address. */
+/**
+ * Parse a constraint's right side: a number, or a cell address.
+ *
+ * Number() is tried first so numeric spellings that are not cells —
+ * scientific notation ('1e3'), hex ('0x10'), a leading '+' or '.' —
+ * parse as numbers. Only a finite result counts: Number('Infinity')
+ * and Number('NaN') are not finite, so those spellings fall through
+ * to cell parsing and fail there instead of becoming a bound no
+ * trial could ever satisfy or violate meaningfully.
+ */
 export function parseConstraintRight(text: string): ConstraintRight | null {
     const cleaned = text.trim();
     if (cleaned === '') {
@@ -259,6 +281,12 @@ export function buildProjector(
                 }
                 indices.push(index);
             }
+            // Unreachable in practice: a parsed SUM range always holds at
+            // least one cell (rangeCells of a valid range is never empty),
+            // so indices is empty only if every cell was outside — which
+            // the `outside` flag already caught. Kept as a guard so a
+            // future rangeCells change cannot silently build a sum rule
+            // over no cells.
             if (outside || indices.length === 0) {
                 continue;
             }
@@ -285,6 +313,12 @@ export function buildProjector(
     if (rules.length === 0) {
         return (trial: number[]): number[] => [...trial];
     }
+    // Cell rules run in constraint order, and a later rule overwrites
+    // an earlier one on the same cell — last wins. Conflicting rules
+    // (e.g. A1 >= 0.6 and A1 <= 0.2) therefore resolve to whichever
+    // constraint was listed last, not to an error: the projector is a
+    // repair, and whatever conflict is left over the penalty still
+    // catches (see the module comment above).
     const applyCellRules = (point: number[]): void => {
         for (const rule of rules) {
             if (rule.kind !== 'cell') {
@@ -309,6 +343,14 @@ export function buildProjector(
             for (const index of rule.indices) {
                 sum += point[index] ?? 0;
             }
+            // The scale factor is value / sum, so a zero sum would divide
+            // by zero — and scaling zeroes moves nothing anyway. '<='
+            // guards only that: a negative sum may still scale (the
+            // factor stays positive when the target is below it). '>=' and
+            // '=' additionally require a positive sum, because from a
+            // negative sum the factor can come out negative and flip the
+            // sign of every covered value instead of growing the total
+            // toward the target; the projector declines to do that.
             if (rule.operator === '<=') {
                 if (sum > rule.value && sum !== 0) {
                     const factor = rule.value / sum;
@@ -332,6 +374,9 @@ export function buildProjector(
         }
     };
     return (trial: number[]): number[] => {
+        // Copy the trial: the rules mutate the point in place, and the
+        // caller's array (the engine's trial vector) must never change
+        // underneath it — the input-mutation tests pin this.
         const point = [...trial];
         for (let round = 0; round < CONFIG.SOLVER_PROJECTION_ROUNDS; round++) {
             applyCellRules(point);
@@ -388,13 +433,28 @@ export class SolverModel {
         this.#cancelled = true;
     }
 
-    /** Read one cell as a number; null when empty or not a number. */
+    /**
+     * Read one cell as a number; null when empty or not a number.
+     *
+     * Only a number counts: a string or boolean in the cell is not a
+     * usable objective or constraint value, so it reads as null
+     * (missing) rather than being coerced — the caller then treats it
+     * as maximally violated or as "no number yet", and the dialog
+     * validation rejects text in the changing cells.
+     */
     readCell(ref: CellRef): number | null {
         const raw = this.#sheet.getRange(cellAddress(ref)).getRawValue();
         return typeof raw === 'number' ? raw : null;
     }
 
-    /** Read raw cell values row-major, preserving non-numeric constants for Restore. */
+    /**
+     * Read raw cell values row-major, preserving non-numeric constants for Restore.
+     *
+     * Unlike readCell, this keeps strings and booleans: the snapshot
+     * must restore exactly what was there, and only a number, string,
+     * or boolean is a real cell constant — anything else (an error, an
+     * empty slot) has no value to restore and becomes null.
+     */
     readRange(range: RangeRef): SolverCellValue[][] {
         const raw = this.#sheet.getRange(rangeAddress(range)).getRawValues();
         return raw.map((row) =>
@@ -414,6 +474,11 @@ export class SolverModel {
     /**
      * Write a trial vector into a range with ONE setValues call.
      * Values are row-major; the count must match the range size.
+     *
+     * One call, not one per cell: the whole trial lands at once, so
+     * the sheet recalculates a single consistent trial instead of
+     * recalculating after each partial write — and the evaluation
+     * stays one sheet round trip.
      */
     writeValues(range: RangeRef, values: number[]): void {
         if (values.length !== rangeSize(range)) {
@@ -456,6 +521,10 @@ export class SolverModel {
             } else if (original.value !== null) {
                 rangeCell.setValue(original.value);
             } else {
+                // Both null means the cell was empty before the solve:
+                // write Univer's explicit clear object (value, formula,
+                // and extra slots all null) so a value or formula left
+                // there by the solve is removed, not left behind.
                 rangeCell.setValue({ v: null, f: null, p: null });
             }
         });
@@ -488,8 +557,18 @@ export class SolverModel {
      * to have fired (five attempts, ~10+ macrotasks).
      */
     async settle(ref: CellRef, previous: number | null = null): Promise<void> {
+        // A null previous means there was no value to move away from
+        // (the cell was empty), so there is nothing to wait for a move
+        // from: the first two agreeing reads are enough, and `moved`
+        // starts true.
         let moved = previous === null;
         for (let attempt = 0; attempt < CONFIG.SOLVER_SETTLE_ATTEMPTS; attempt++) {
+            // Two reads per attempt, a macrotask apart: a single read
+            // cannot prove the recalculation ran, because two reads in
+            // the same turn can both land before it fires and agree on
+            // the stale value. Only a value that moved away from the
+            // pre-write one and then held still across both reads of an
+            // attempt proves the new value is settled.
             await tick();
             const first = this.readCell(ref);
             if (!moved && first !== previous) {
@@ -503,10 +582,20 @@ export class SolverModel {
             if (moved && first === second) {
                 return;
             }
+            // The trial may leave the value unchanged, in which case the
+            // stale value IS the true value and no move will ever come:
+            // accept it after five attempts (attempt 4, ~10+ macrotasks
+            // in), long enough for the ~10ms debounced recalculation to
+            // have fired. The loop still runs to ten attempts for a
+            // value that moved but has not held still yet.
             if (!moved && attempt >= 4) {
                 return;
             }
         }
+        // Exhausted all ten attempts without a stable read: return
+        // silently rather than throwing — the evaluation reads
+        // whatever value is there, and a settle timeout must not fail
+        // a solve that may still be fine.
     }
 
     /**
@@ -557,6 +646,13 @@ export class SolverModel {
                 (ref) => values.get(keyOf(ref)) ?? null,
             );
             for (const leftValue of leftValues) {
+                // A side with no number (an empty or text cell, or a
+                // formula that did not compute) cannot be judged
+                // satisfied: charge the maximum violation, per cell
+                // rather than per constraint, so a wide range with one
+                // missing cell is not under-penalized next to a
+                // single-cell constraint — and so a missing value can
+                // never look feasible.
                 if (leftValue === null || rightValue === null) {
                     violations.push(CONFIG.SOLVER_MAX_VIOLATION);
                     continue;

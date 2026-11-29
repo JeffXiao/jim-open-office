@@ -45,6 +45,10 @@ export function isSignInConfigured(): boolean {
 
 function decodeBase64Url(value: string): string | null {
     const padded = value.replace(/-/g, '+').replace(/_/g, '/');
+    // base64url omits padding, but atob needs a length divisible by 4:
+    // (4 - len % 4) % 4 is the number of '=' to add back — 0 when the
+    // length is already a multiple of 4, never 4 (the outer % 4 turns a
+    // full block of padding into none).
     const padding = '='.repeat((4 - (padded.length % 4)) % 4);
     try {
         return atob(padded + padding);
@@ -77,10 +81,17 @@ export function decodeCredential(credential: string): SignedInUser | null {
     }
     const claims = payload as Record<string, unknown>;
     const issuer = claims['iss'];
+    // Google issues tokens under both issuer spellings — the URL form and
+    // the bare hostname — so both are accepted and nothing else is: the
+    // check is what stops a token minted by another issuer from passing
+    // as a Google sign-in.
     if (issuer !== 'https://accounts.google.com' && issuer !== 'accounts.google.com') {
         return null;
     }
     const expiry = claims['exp'];
+    // exp is seconds since the epoch, Date.now() is milliseconds — hence
+    // the * 1000 — and expiry exactly at now counts as expired (<=, not
+    // <): a token that dies this instant must not sign the user in.
     if (typeof expiry !== 'number' || expiry * 1000 <= Date.now()) {
         return null;
     }
@@ -139,7 +150,16 @@ export function clearStoredCredential(): void {
     }
 }
 
-/** Wait for the GIS script to load (polls; true when it is ready). */
+/**
+ * Wait for the GIS script to load (polls; true when it is ready).
+ *
+ * Polling instead of the script's onload: the script tag lives in
+ * index.html, loaded outside this module, so there is no load event to
+ * hook here — and polling also covers the script arriving late or the
+ * page loading before this code runs. The poll gives up after
+ * GIS_WAIT_TIMEOUT_MS rather than waiting forever, so a blocked or
+ * offline script reports "unavailable" instead of hanging sign-in.
+ */
 export function waitForGoogleSignIn(): Promise<boolean> {
     const started = Date.now();
     return new Promise((resolve) => {

@@ -305,6 +305,11 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         if (evaluation.violations.length > 0) {
             seenConstraints = true;
         }
+        // A non-finite violation (Infinity/NaN from a broken
+        // formula) is capped at SOLVER_MAX_VIOLATION instead of
+        // being passed through: an infinite penalty would make
+        // every comparison NaN and stall the search, while the cap
+        // keeps the point strongly penalized with finite arithmetic.
         const violations = evaluation.violations.map((violation) =>
             Number.isFinite(violation)
                 ? Math.max(0, violation)
@@ -355,6 +360,11 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
                   ? -objective
                   : objective;
         let penalty = 0;
+        // Squared violations: the penalty grows superlinearly, so
+        // a small violation costs little (the search may pass near
+        // a boundary) while a large one is punished hard; squaring
+        // also keeps the penalty smooth, which the numerical
+        // gradient needs.
         for (const violationAmount of violations) {
             penalty += violationAmount * violationAmount;
         }
@@ -369,9 +379,10 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
      * infeasible and no trial ever satisfied every constraint — the
      * run is infeasible instead, and the caller restores the originals
      * rather than writing back the least-violating infeasible point.
-     * (The one path that could report max-iterations with no feasible
-     * point is the iteration cap in step(), which does not check
-     * first; the outer-round path already passes 'infeasible' there.)
+     * The downgrade lives here, in finish() itself, so every path
+     * that asks for 'optimal' or 'max-iterations' — the iteration
+     * cap in step(), the outer-round path, the polish — is covered
+     * by the same check; no caller needs to check first.
      */
     const finish = (next: Exclude<SolverStatus, 'running'>): void => {
         if (finished) {
@@ -449,7 +460,12 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         return diameter;
     };
 
-    /** Converged when the simplex is small and its values agree. */
+    /** Converged when the simplex is small and its values agree.
+     * Both are required: values can agree on a flat plateau while
+     * the simplex still spans a wide region (the optimum could be
+     * anywhere inside it), and the diameter can shrink on a steep
+     * slope while the values still disagree — only together do
+     * they mean the simplex has shrunk onto a settled point. */
     const converged = (): boolean => {
         const spread = Math.max(...values) - Math.min(...values);
         return spread <= tolerance && simplexDiameter() <= tolerance;
@@ -592,11 +608,23 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             polish.pairIndex += 1;
             const i = Math.floor(pair / dimension);
             const j = pair % dimension;
+            // Diagonal pairs (i == j) move no weight, and a capped
+            // amount (<= 0, below) moves none either: neither
+            // evaluates anything, so neither counts toward
+            // PAIRS_PER_STEP — the per-step budget counts evaluated
+            // pairs only, keeping each step's cost bounded and
+            // independent of how many pairs happen to be dead.
             if (i === j) {
                 continue;
             }
             const lowerI = options.lowerBounds[i];
             const upperJ = options.upperBounds[j];
+            // The transfer is capped asymmetrically: the source
+            // cannot give more than it holds above its lower bound,
+            // and the destination cannot receive more than fits
+            // below its upper bound — the two caps are different
+            // quantities because one side loses weight and the
+            // other gains it.
             let amount = polish.step;
             if (lowerI !== null && lowerI !== undefined) {
                 amount = Math.min(amount, (polish.point[i] ?? 0) - lowerI);
@@ -611,6 +639,15 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             trialBase[i] = (trialBase[i] ?? 0) - amount;
             trialBase[j] = (trialBase[j] ?? 0) + amount;
             const trial = projectPoint(trialBase);
+            // Direct evaluate, not penalized(): the polish judges
+            // raw objective plus feasibility itself. Routing through
+            // penalized() would fire the unbounded finish on a
+            // huge-but-feasible trial objective and would record
+            // polish trials as search candidates; the polish only
+            // ever accepts feasible improvements, so the penalty
+            // has nothing to add. Evaluations are still counted,
+            // so the polish cannot run past its evaluation budget
+            // unnoticed.
             evaluations += 1;
             const result = await options.evaluate(trial);
             processed += 1;
@@ -641,7 +678,10 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         return false;
     };
 
-    /** Centroid of every vertex except the worst. */
+    /** Centroid of every vertex except the worst. Excluding the
+     * worst matters: the centroid is the centre of the simplex's
+     * good side, and including the point being escaped would drag
+     * it — and the reflection through it — back toward that point. */
     const centroid = (): number[] => {
         const center = new Array<number>(dimension).fill(0);
         for (let i = 0; i < dimension; i++) {
@@ -787,6 +827,12 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         point: number[],
         baseValue: number,
     ): Promise<GradientResult | null> => {
+        // Half the non-finite penalty: penalized() returns
+        // SOLVER_NON_FINITE_PENALTY for unevaluable points, so
+        // anything at or above half that value is indistinguishable
+        // from the placeholder and must never enter a finite
+        // difference — a genuine objective that large would
+        // otherwise be read as a phantom slope.
         const finite = (value: number): boolean =>
             Number.isFinite(value) && value < CONFIG.SOLVER_NON_FINITE_PENALTY / 2;
         const h = CONFIG.SOLVER_GRAD_STEP;
@@ -887,6 +933,10 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
 
         // Can the sum still grow? Scale the point up slightly: if the
         // projector leaves it alone the sum rule is not binding.
+        // The 1e-12 relative slack is far above the projector's
+        // rounding noise (around 1e-16 relative from rescaling and
+        // clamping) and far below any real sum change, so only a
+        // genuine rescale counts as "cannot increase".
         const up = point.map((value) => (1 + h) * value);
         const projectedUp = projectPoint(clamp(up));
         let canIncrease = true;
@@ -997,6 +1047,11 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         let r = [...q];
         const last = memory[memory.length - 1];
         if (last !== undefined) {
+            // Initial Hessian scaling: H0 = (s.y / y.y) * I sizes
+            // the steepest-descent direction by the curvature of
+            // the most recent step, so the first quasi-Newton step
+            // is the right order of magnitude instead of
+            // unit-scaled.
             const sy = dot(last.s, last.y);
             const yy = dot(last.y, last.y);
             if (sy > 0 && yy > 0) {
@@ -1020,7 +1075,10 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
 
     /** Record one curvature pair; a pair with no usable curvature
      * (s.y <= 0 — a flat or noisy direction) is skipped, not stored,
-     * so a bad pair cannot poison the Hessian estimate. */
+     * so a bad pair cannot poison the Hessian estimate. The 1e-10
+     * floor (not just > 0) also guards the rho = 1/(s.y) division:
+     * a barely-positive curvature would store an enormous rho and
+     * let one noisy pair dominate the direction. */
     const updateMemory = (s: number[], y: number[]): void => {
         const sy = dot(s, y);
         if (!(sy > 1e-10)) {
@@ -1077,6 +1135,11 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             const candidateViolation = lastEvaluatedViolation ?? 0;
             const displacement = candidate.map((v, i) => v - (point[i] ?? 0));
             const directional = dot(gradient, displacement);
+            // Directional >= 0 means the (projected/clamped)
+            // displacement is not a descent direction for the
+            // gradient — the Armijo test would demand decrease
+            // along an ascent direction, which is meaningless —
+            // so any strict improvement counts instead.
             const sufficient =
                 directional < 0
                     ? candidateValue <= value + CONFIG.SOLVER_LINE_SEARCH_C1 * directional
@@ -1103,6 +1166,11 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             const isNew =
                 accepted === null ||
                 accepted.point.some((v, i) => v !== candidate[i]);
+            // The projector or clamp can map two different alphas
+            // to the same point; re-evaluating that point and
+            // doubling again would burn evaluations on identical
+            // trials, so a repeated point ends the expansion at
+            // the first accepted one.
             accepted = { point: candidate, value: candidateValue, violation: candidateViolation };
             if (!isNew || expansions >= CONFIG.SOLVER_LINE_SEARCH_MAX_EXPANSIONS) {
                 return accepted;
@@ -1234,8 +1302,13 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             maxDisplacement <= tolerance &&
             improvement <= tolerance * (1 + Math.abs(accepted.value))
         ) {
-            // A microscopic step: the search has settled. Mark it
-            // stalled, so the polish is forced (as above).
+            // A microscopic step: the search has settled. Both
+            // conditions are required: a tiny displacement on a
+            // steep slope can still drop the value fast, and a tiny
+            // improvement on a flat plain can still move the point
+            // far — only when the search has settled in both
+            // position and value is it stalled. Mark it stalled,
+            // so the polish is forced (as above).
             gradientStalled = true;
             return advanceOuterRound();
         }
@@ -1374,6 +1447,10 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             evaluations,
             bestX: best?.x ?? projectPoint(clamp([...options.initial])),
             bestObjective: best?.objective ?? null,
+            // Infinity, not 0, when nothing was ever evaluated: 0
+            // would claim "feasible" for a point never checked,
+            // while Infinity says "unknown / worst" so no caller
+            // mistakes an unevaluated run for a feasible answer.
             bestViolation: best?.violation ?? Number.POSITIVE_INFINITY,
             message,
         };

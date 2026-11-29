@@ -19,6 +19,12 @@
  * eval or new Function on user text.
  */
 import '@univerjs/sheets-conditional-formatting/facade';
+// WHY this import, though nothing is named from it: the facade module
+// extends FWorksheet with the rule methods (add/get/set/delete
+// ConditionalFormattingRule) that createConditionalFormattingDebug calls
+// below. Remove it and those methods are undefined at runtime — the
+// import's only effect is that side-effect registration, and TypeScript
+// will not warn you because the calls go through the FWorkbook type.
 import type { Univer } from '@univerjs/core';
 import { CommandType, ICommandService } from '@univerjs/core';
 import type { FUniver } from '@univerjs/presets';
@@ -35,6 +41,15 @@ import { parseCellAddress } from './solver/model';
  * OpenConditionalFormattingOperator's "view rules" value (CF_MENU_OPERATION
  * in the UI package — declared in its operation file but not re-exported
  * from the package entry point, so the number is named here).
+ *
+ * WHY 2 is the right value: the operator is a switch on that enum, and
+ * the other values open something else — 1 creates a fresh rule in the
+ * editor, 3 opens the editor prefilled for a highlight-cell rule, 4 for
+ * rank, 5 for formula, 6 for color scale, 7 for data bar, 8 for icon
+ * set, and 9/10 clear rules instead of opening anything. Only 2 opens
+ * the panel with no new rule, i.e. the "Manage rules" view the menu
+ * entry promises. Verified against the 1.5.2 operation source; if the
+ * enum ever gains a value, re-check this number against that file.
  */
 const CF_PANEL_VIEW_RULE = 2;
 
@@ -107,6 +122,11 @@ export async function registerConditionalFormattingColorEntries(
         handler: () => {
             openPanel();
             return true;
+            // WHY true, not void: the command contract is boolean — a
+            // handler that returns undefined reads as "failed" to callers
+            // that check the result (and Univer's own command plumbing
+            // treats a falsy return as not-executed). The panel open has
+            // no failure of its own to report here, so true always.
         },
     });
     const menuManager = injector.get(IMenuManagerService);
@@ -120,6 +140,10 @@ export async function registerConditionalFormattingColorEntries(
     ) {
         await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    // WHY a factory returning a fresh object per call, not one shared
+    // literal merged under both keys: the two popups each own their copy
+    // in the menu tree, so a later merge or replace under one key must
+    // not be able to disturb the other's node through a shared reference.
     const cfRow = () => ({
         order: 1,
         menuItemFactory: () => ({
@@ -143,6 +167,12 @@ export async function registerConditionalFormattingColorEntries(
             .some((schema) => schema.key === OPEN_CF_PANEL_COMMAND_ID),
     );
     if (!placed) {
+        // WHY console.error is the only signal here: there is no status
+        // channel for this step — start() cannot show a toast for a menu
+        // row that never landed, and throwing would break app startup
+        // over a non-fatal entry point. The error in the console (and the
+        // false return) is the whole failure surface; the served-build
+        // harness is the check that it never happens in practice.
         console.error('Conditional formatting entry did not land in the color popups.');
     }
     return placed;
@@ -161,8 +191,30 @@ export function createConditionalFormattingDebug(
             return activeSheet()?.getConditionalFormattingRules() ?? [];
         },
         addCfRule(rule: IConditionFormattingRule): string {
-            activeSheet()?.addConditionalFormattingRule(rule);
-            return rule.cfId;
+            const sheet = activeSheet();
+            if (sheet === null) {
+                // No sheet to add to: a silent no-op, returning the id the
+                // caller passed ('' when none) so the return still means
+                // "the id of the rule that now exists", which here is none.
+                return rule.cfId;
+            }
+            // WHY the id is read back instead of returning rule.cfId: the
+            // engine never mutates the object passed in — AddCfCommand
+            // spreads it into a stored copy with `cfId: rule.cfId || <generated>`,
+            // so a caller that passed '' would get '' back while the stored
+            // rule carries a generated id (verified against the 1.5.2
+            // command source; the old code returned '' here). The generated
+            // id is found by diffing the list before/after the add. An
+            // explicit cfId is kept by the engine, so it is returned as-is.
+            const before = new Set(sheet.getConditionalFormattingRules().map((r) => r.cfId));
+            sheet.addConditionalFormattingRule(rule);
+            if (rule.cfId !== '') {
+                return rule.cfId;
+            }
+            return (
+                sheet.getConditionalFormattingRules().find((r) => !before.has(r.cfId))?.cfId ??
+                rule.cfId
+            );
         },
         setCfRule(cfId: string, rule: IConditionFormattingRule): void {
             activeSheet()?.setConditionalFormattingRule(cfId, rule);
@@ -175,6 +227,12 @@ export function createConditionalFormattingDebug(
             const workbook = getWorkbook();
             const sheet = activeSheet();
             if (ref === null || univer === null || workbook === null || sheet === null) {
+                // WHY null here and [] below: null means "cannot evaluate"
+                // — a bad address, or no Univer/workbook/sheet to evaluate
+                // against — while [] means "evaluated, and no rule applies
+                // to this cell" (including when the sheet has no rules at
+                // all). Callers distinguish "nothing to show" from "no
+                // sheet open" by that split, so do not collapse them.
                 return null;
             }
             const viewModel = univer
@@ -187,6 +245,12 @@ export function createConditionalFormattingDebug(
                 ref.col,
             );
             if (found === undefined) {
+                // Defensive only: the 1.5.2 view model always returns an
+                // array (empty when nothing applies), never undefined, so
+                // this branch is not reachable through the real engine —
+                // it guards the type, which allows undefined, against a
+                // future engine change. [] here keeps the same meaning as
+                // the empty-array return below: evaluated, no rule applies.
                 return [];
             }
             return found.map((entry) => ({

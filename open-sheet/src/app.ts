@@ -44,22 +44,12 @@ import {
 import type { ConditionalFormattingDebug } from './conditional-formatting';
 import { createSolver } from './solver/engine';
 import type { Solver, SolverEvaluation } from './solver/engine';
+import { formatSolverNumber } from './solver/format';
 import { isEssentiallyOptimal } from './solver/results';
 import type { SolverGoal } from './solver/results';
 import { SolverModel, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
 import type { SolverParams } from './solver/params';
-
-/** Format a solver number for the results view (— when there is none). */
-function formatSolverNumber(value: number | null): string {
-    if (value === null || !Number.isFinite(value)) {
-        return '—';
-    }
-    if (value !== 0 && (Math.abs(value) >= 1e6 || Math.abs(value) < 1e-4)) {
-        return value.toExponential(3);
-    }
-    return String(Math.round(value * 10000) / 10000);
-}
 
 /** One Solver run: the engine, the sheet it writes to, and what to restore. */
 type SolverRun = {

@@ -107,7 +107,14 @@ export type Shell = {
 const TOOLBAR_ACTIONS = ['open', 'export', 'reset', 'solver', 'signin', 'signout'] as const;
 type ToolbarAction = (typeof TOOLBAR_ACTIONS)[number];
 
-function isToolbarAction(value: string | null): value is ToolbarAction {
+/**
+ * Whether a data-action string names a toolbar button the shell handles.
+ * Exported for unit tests: the check is pure (a list lookup), even though
+ * the rest of this module is DOM-bound and covered by the Playwright
+ * harness instead. Unknown actions (including removed ones like the old
+ * 'format' button) are ignored by the delegated click listener.
+ */
+export function isToolbarAction(value: string | null): value is ToolbarAction {
     return value !== null && (TOOLBAR_ACTIONS as readonly string[]).includes(value);
 }
 

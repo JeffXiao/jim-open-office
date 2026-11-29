@@ -30,7 +30,14 @@
  * writes them as hidden solver_* defined names and opening the exported
  * file prefills the dialog from them, that invalid input shows an
  * error, and that opening a file with a saved Solver model prefills the
- * dialog from it. It also checks the
+ * dialog from it. The invalid-input check covers each startSolverSolve
+ * validation branch in turn: empty objective, bad changing-cell ref,
+ * objective inside the changing range, Value Of with no number, bad
+ * constraint, formula cell in the changing range, text cell in the
+ * changing range, and objective cell with no number. The 100-variable
+ * and 100-constraint caps are NOT exercised here (too slow to set up
+ * through the dialog); they rest on the config pin plus the rangeSize
+ * unit tests. It also checks the
  * "already optimal" note: shown when a solve starts at the optimum,
  * hidden after a genuine improvement, and hidden again when the dialog
  * reopens for a new solve. And that Solve stays disabled for the whole
@@ -930,6 +937,90 @@ try {
     await page.locator('#solver-error').waitFor({ state: 'visible', timeout: 5000 });
     const errorText = (await page.locator('#solver-error').textContent()) ?? '';
     check('empty objective shows a validation error', errorText.includes('Set Objective'), errorText);
+
+    /**
+     * Expect Solve to fail with a validation error containing
+     * `fragment`. The error text is awaited, not just read once: the
+     * checks that read the sheet settle first, so the error lands
+     * asynchronously, and the previous check's error is still showing
+     * until the new one replaces it. The dialog stays open after a
+     * failed Solve, so each check below refills the form in place.
+     * Sheet state here: A1 = A2 = 0, B1 = A1^2+A2^2, C1 = A1+A2,
+     * constraints list ['C1 >= 1'].
+     */
+    async function expectSolverError(name, fragment) {
+        await page.locator('#solver-solve').click();
+        await page.waitForFunction(
+            ([want]) => document.querySelector('#solver-error')?.textContent?.includes(want),
+            [fragment],
+            { timeout: 5000 },
+        );
+        const text = (await page.locator('#solver-error').textContent()) ?? '';
+        check(name, text.includes(fragment), text);
+    }
+
+    await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'ZZZ' });
+    await expectSolverError(
+        'bad changing-cell ref shows a validation error',
+        'By Changing Variable Cells must be a cell or a range',
+    );
+
+    await fillSolverForm({ objective: 'A1', goal: 'min', changing: 'A1:A2' });
+    await expectSolverError(
+        'objective inside the changing range shows a validation error',
+        'The objective cell cannot be one of the changing cells',
+    );
+
+    await fillSolverForm({ objective: 'B1', goal: 'value', changing: 'A1:A2' });
+    await page.locator('#solver-target').fill('');
+    await expectSolverError(
+        'Value Of with no number shows a validation error',
+        'Value Of needs a number',
+    );
+
+    // The Add button only requires non-blank sides, so a bad cell
+    // lands in the list and Solve rejects it as constraint 2 (the
+    // problem-1 constraint C1 >= 1 is constraint 1).
+    await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
+    await addConstraint('ZZZ', '>=', '1');
+    await expectSolverError(
+        'bad constraint shows a validation error',
+        'Constraint 2 is not valid',
+    );
+    await page.locator('#solver-constraints li', { hasText: 'ZZZ >= 1' }).click();
+    await page.locator('#solver-delete-constraint').click();
+
+    await setCell('A1', '=1+1');
+    await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
+    await expectSolverError(
+        'formula cell in the changing range shows a validation error',
+        'Changing Variable Cells cannot include formula cells',
+    );
+    await setCell('A1', 0);
+
+    await setCell('A2', 'hello');
+    await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
+    await expectSolverError(
+        'text cell in the changing range shows a validation error',
+        'Changing Variable Cells must contain only numbers or empty cells',
+    );
+    await setCell('A2', 0);
+    check(
+        'changing cells are plain numbers again after the formula/text checks',
+        (await inspect('A1'))?.rawValue === 0 &&
+            (await inspect('A2'))?.rawValue === 0 &&
+            ((await inspect('A1'))?.formula ?? '') === '' &&
+            ((await inspect('A2'))?.formula ?? '') === '',
+        `A1 = ${JSON.stringify(await inspect('A1'))}, A2 = ${JSON.stringify(await inspect('A2'))}`,
+    );
+
+    // E1 was never touched, so the objective cell holds no number.
+    await fillSolverForm({ objective: 'E1', goal: 'min', changing: 'A1:A2' });
+    await expectSolverError(
+        'objective cell with no number shows a validation error',
+        'The objective cell does not contain a number yet',
+    );
+
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 

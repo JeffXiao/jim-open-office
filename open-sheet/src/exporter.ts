@@ -41,6 +41,12 @@ function snapshotSheetToWorksheet(
             const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex });
             const pattern = stylePattern(styles, cell.s);
             if (typeof cell.f === 'string' && cell.f.length > 0) {
+                // A formula cell is always written t:'n': the cached value
+                // is kept only when it is a number, because a string or
+                // boolean cached value has no matching type to write
+                // alongside a formula here — putting it under t:'n' would
+                // misstate the type, so it is dropped and Excel
+                // recalculates the formula on open.
                 const formulaCell: XLSX.CellObject = {
                     t: 'n',
                     f: cell.f.replace(/^=/, ''),
@@ -86,7 +92,15 @@ function snapshotSheetToWorksheet(
     return worksheet;
 }
 
-/** The used range of a sheet's cell data, as an A1 ref string. */
+/**
+ * The used range of a sheet's cell data, as an A1 ref string. The range
+ * always starts at A1, and it is computed from the raw cellData keys —
+ * not from the cells actually written above. A cell skipped for having
+ * no usable value (v:null) still extends !ref, because this function
+ * never sees which cells were skipped; and the anchor is the origin
+ * rather than the first written cell, so a lone cell at C3 still yields
+ * A1:C3.
+ */
 function computeRef(
     cellData: IWorkbookData['sheets'][string]['cellData'],
 ): string | undefined {
