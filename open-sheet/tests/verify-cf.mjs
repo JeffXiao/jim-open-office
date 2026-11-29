@@ -8,11 +8,13 @@
  *
  * Covers the served app end to end: the Conditional formatting entry
  * inside the fill-color popup opens the rules panel, picking a fill
- * swatch still colors the cell, the panel's + opens the rule editor
- * (with the fill-color picker Jeff's screenshot shows), a rule added
- * through the debug handle fills the matching cell, editing the rule
- * flips the match, the rule survives a reload (IndexedDB autosave),
- * and deleting it clears the fill.
+ * swatch still colors the cell, the same entry inside the font-color
+ * popup opens the rules panel and picking a text swatch still colors
+ * the text, the panel's + opens the rule editor (with the fill-color
+ * picker Jeff's screenshot shows), a rule added through the debug
+ * handle fills the matching cell, editing the rule flips the match,
+ * the rule survives a reload (IndexedDB autosave), and deleting it
+ * clears the fill.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -131,8 +133,39 @@ try {
     const fillButtons = fillColorRoot.locator('button');
     check('fill-color item has main + trigger buttons', (await fillButtons.count()) === 2);
     await fillButtons.nth(1).click();
-    const cfRow = page.locator('text=Conditional formatting…');
-    await cfRow.waitFor({ state: 'visible', timeout: 10000 });
+    // The popups mount/unmount with an exit animation: right after a
+    // popup opens, the other popup's row can still be visible for a few
+    // dozen ms (probed: 2 visible rows at t=0, 1 by t=50). A strict-mode
+    // locator throws on the transient pair instead of waiting it out,
+    // so wait for exactly one visible row and click that row directly.
+    const waitForOneVisibleCfRow = () =>
+        page.waitForFunction(
+            () => {
+                const rows = [...document.querySelectorAll('span')].filter((el) => {
+                    if (el.textContent !== 'Conditional formatting…') return false;
+                    const r = el.getBoundingClientRect();
+                    return (
+                        r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+                    );
+                });
+                return rows.length === 1;
+            },
+            null,
+            { timeout: 10000 },
+        );
+    const clickVisibleCfRow = () =>
+        page.evaluate(() => {
+            const row = [...document.querySelectorAll('span')].find((el) => {
+                if (el.textContent !== 'Conditional formatting…') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            });
+            if (row === undefined) {
+                throw new Error('No visible Conditional formatting row found.');
+            }
+            row.click();
+        });
+    await waitForOneVisibleCfRow();
     check('fill-color popup shows the Conditional formatting entry', true);
     // The popup is otherwise intact: swatches, More Colors, and Reset.
     const popupText = await page.evaluate(() => document.body.innerText);
@@ -160,8 +193,8 @@ try {
 
     // 1c. Reopen the popup and use the entry: it opens the rules panel.
     await fillButtons.nth(1).click();
-    await cfRow.waitFor({ state: 'visible', timeout: 10000 });
-    await cfRow.click();
+    await waitForOneVisibleCfRow();
+    await clickVisibleCfRow();
     await page.waitForFunction(
         () => document.body.innerText.includes('Conditional Formatting'),
         null,
@@ -173,6 +206,55 @@ try {
         panelText.includes('Manage') && panelText.includes('Rules'),
         panelText.slice(panelText.indexOf('Conditional Formatting'), panelText.indexOf('Conditional Formatting') + 80),
     );
+
+    // 1d. The font-color popup has the same entry. The panel is already
+    // open from 1c; the toolbar stays usable with it open. The font
+    // color item is also a BUTTON_SELECTOR (data-u-command is the
+    // SetRangeTextColorCommand id), so the chevron is again the second
+    // button — never click the first.
+    const fontColorRoot = page.locator(
+        '[data-u-command="sheet.command.set-range-text-color"]:visible',
+    );
+    check('font-color toolbar button is visible', await fontColorRoot.isVisible());
+    const fontButtons = fontColorRoot.locator('button');
+    check('font-color item has main + trigger buttons', (await fontButtons.count()) === 2);
+    await fontButtons.nth(1).click();
+    await waitForOneVisibleCfRow();
+    check('font-color popup shows the Conditional formatting entry', true);
+    // The popup is otherwise intact: swatches, More Colors, and Reset.
+    const fontPopupText = await page.evaluate(() => document.body.innerText);
+    check(
+        'font-color popup still has swatches, More Colors, and Reset',
+        fontPopupText.includes('More Colors') && fontPopupText.includes('Reset'),
+    );
+    await page.screenshot({ path: path.join(DIR, 'cf-font-popup.png') });
+
+    // 1e. Picking a text swatch still colors the text (A1 is selected).
+    await page
+        .locator('[data-u-comp="color-picker-presets"]:visible button[aria-label="#F05252"]')
+        .click();
+    await page.waitForFunction(
+        () => window.__aiOffice.inspectCell('A1')?.color?.toLowerCase() === '#f05252',
+        null,
+        { timeout: 10000 },
+    );
+    const a1AfterText = await page.evaluate(() => window.__aiOffice.inspectCell('A1'));
+    check(
+        'picking a text swatch still colors the text',
+        a1AfterText?.color?.toLowerCase() === '#f05252',
+        JSON.stringify(a1AfterText),
+    );
+
+    // 1f. The font popup's entry opens the rules panel too.
+    await fontButtons.nth(1).click();
+    await waitForOneVisibleCfRow();
+    await clickVisibleCfRow();
+    await page.waitForFunction(
+        () => document.body.innerText.includes('Conditional Formatting'),
+        null,
+        { timeout: 10000 },
+    );
+    check('font popup entry opens the rules panel', true);
 
     // 2. The panel's + opens the rule editor (range, condition, style).
     const plusAt = await page.evaluate(() => {

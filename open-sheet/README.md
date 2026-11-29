@@ -150,12 +150,13 @@ evaluation, the rules panel and rule editor, and live re-evaluation on
 edits and recalculation.
 
 Entry points: the **Conditional formatting…** row at the bottom of the
-fill-color popup (formatting toolbar's paint-bucket button; it sits
-right after the popup's Reset row), or the Data tab's **Manage
-Conditional Formatting** ribbon item the plugin adds. The row is a
-child menu item merged under the fill-color menu item — the same
-mechanism Univer itself uses for that popup's Reset row — and it opens
-the same rules panel the old toolbar button did. The toolbar button
+fill-color popup (formatting toolbar's paint-bucket button) and the
+same row at the bottom of the font-color popup (the 'A' button); each
+sits right after its popup's Reset row. The Data tab's **Manage
+Conditional Formatting** ribbon item the plugin adds is a third way in.
+Each row is a child menu item merged under its color menu item — the
+same mechanism Univer itself uses for each popup's Reset row — and it
+opens the same rules panel the old toolbar button did. The toolbar button
 itself was removed Nov 29 at Jeff's request ("inside the color popup").
 
 Rule types (highlight-cell rules): number (greater/less/equal/not-equal,

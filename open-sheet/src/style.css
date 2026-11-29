@@ -386,6 +386,19 @@
         color: var(--color-accent-text);
     }
 
+    /* A disabled dialog button must look inert, not clickable: the
+       accent rule above would otherwise paint a disabled Solve
+       button exactly like an enabled one. This selector
+       (#solver-dialog button:disabled) outranks it, so the gray
+       wins for every dialog button while a run is in progress. */
+    #solver-dialog button:disabled {
+        background: var(--color-surface);
+        border-color: var(--color-border);
+        color: var(--color-text-muted);
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
     #solver-error {
         color: var(--color-error);
         margin-block-end: var(--space-sm);

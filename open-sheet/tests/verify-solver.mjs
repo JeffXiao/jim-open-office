@@ -36,7 +36,9 @@
  * reopens for a new solve. And that Solve stays disabled for the whole
  * run: closing the dialog during setup abandons the run instead of
  * starting one nobody can see, and a forced submit mid-run cannot
- * start a second run.
+ * start a second run. The disabled Solve button must also look
+ * disabled mid-run (grayed out, faded, not-allowed cursor) and look
+ * enabled again once the run finishes.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -230,6 +232,18 @@ try {
     const constraintsText = (await page.locator('#solver-constraints').textContent()) ?? '';
     check('constraint added to the list', constraintsText.includes('C1 >= 1'), constraintsText.trim());
 
+    // The enabled Solve button's look, captured before the run so the
+    // reopen check below can prove it comes back exactly — the accent
+    // rule loses to the form-button rule on specificity, so enabled
+    // Solve is the plain white button, not the accent blue.
+    const solveStyleBefore = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector('#solver-solve'));
+        return {
+            opacity: style.opacity,
+            cursor: style.cursor,
+            backgroundColor: style.backgroundColor,
+        };
+    });
     await page.locator('#solver-solve').click();
     const results1 = await waitForResults(60000);
     check('problem 1 reports an optimal solution', results1.includes('Optimal'), results1.slice(0, 120));
@@ -280,6 +294,24 @@ try {
         'dialog inputs enabled on reopen after a solve',
         (await page.locator('#solver-objective').isDisabled()) === false &&
             (await page.locator('#solver-solve').isDisabled()) === false,
+    );
+    // ... and the Solve button looks enabled again: exactly the look
+    // it had before the run (full opacity, pointer cursor, plain
+    // button background — not the disabled gray).
+    const solveStyleAfter = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector('#solver-solve'));
+        return {
+            opacity: style.opacity,
+            cursor: style.cursor,
+            backgroundColor: style.backgroundColor,
+        };
+    });
+    check(
+        'Solve button looks enabled again after the run',
+        solveStyleAfter.opacity === solveStyleBefore.opacity &&
+            solveStyleAfter.cursor === solveStyleBefore.cursor &&
+            solveStyleAfter.backgroundColor === solveStyleBefore.backgroundColor,
+        `before ${JSON.stringify(solveStyleBefore)} after ${JSON.stringify(solveStyleAfter)}`,
     );
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -559,6 +591,25 @@ try {
         'Solve stays disabled while a run is active',
         (await page.locator('#solver-solve').isDisabled()) === true,
     );
+    // The disabled Solve button must LOOK disabled, not just be
+    // disabled: grayed-out surface, faded, not-allowed cursor —
+    // never the accent blue an enabled Solve button wears.
+    const solveStyle = await page.evaluate(() => {
+        const style = getComputedStyle(document.querySelector('#solver-solve'));
+        return {
+            opacity: style.opacity,
+            cursor: style.cursor,
+            backgroundColor: style.backgroundColor,
+        };
+    });
+    check(
+        'disabled Solve button looks inert mid-run (faded, gray, not-allowed cursor)',
+        solveStyle.opacity === '0.6' &&
+            solveStyle.cursor === 'not-allowed' &&
+            solveStyle.backgroundColor !== 'rgb(9, 105, 218)',
+        JSON.stringify(solveStyle),
+    );
+    await page.screenshot({ path: path.join(DIR, 'solver-solving-disabled.png') });
     await page.evaluate(() => {
         const solve = document.querySelector('#solver-solve');
         solve.disabled = false;

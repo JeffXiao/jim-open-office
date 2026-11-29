@@ -39,7 +39,7 @@ import type { Shell, SolverConstraintInput, SolverFormValues } from './ui';
 import {
     createConditionalFormattingDebug,
     openConditionalFormattingPanel,
-    registerConditionalFormattingFillColorEntry,
+    registerConditionalFormattingColorEntries,
 } from './conditional-formatting';
 import type { ConditionalFormattingDebug } from './conditional-formatting';
 import { createSolver } from './solver/engine';
@@ -87,6 +87,8 @@ export type AiOfficeDebugHandle = {
         displayValue: string;
         /** Fill color as stored ('' when none) — for the harness's fill check. */
         background: string;
+        /** Font color as stored (null when none) — for the harness's text-color check. */
+        color: string | null;
     } | null;
     listSheets: () => string[];
     getSignedInUser: () => SignedInUser | null;
@@ -226,12 +228,13 @@ export class App {
         this.openWorkbook(saved?.snapshot ?? buildBlankWorkbookSnapshot());
         this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
 
-        // The Conditional formatting entry lives inside the fill-color
-        // popup (see src/conditional-formatting.ts). The sheets-ui plugin
+        // The Conditional formatting entry lives inside the color
+        // popups (fill-color and font-color — see
+        // src/conditional-formatting.ts). The sheets-ui plugin
         // registers its toolbar menu in onReady, which only runs when
         // the first workbook is created — so the registration must wait
         // until after openWorkbook, not just after createUniver.
-        await registerConditionalFormattingFillColorEntry(univer, () => {
+        await registerConditionalFormattingColorEntries(univer, () => {
             void this.handleConditionalFormattingOpen();
         });
 
@@ -909,6 +912,7 @@ export class App {
                     formula: range.getFormula(),
                     displayValue: range.getDisplayValue(),
                     background: range.getBackground(),
+                    color: range.getCellStyle()?.color?.rgb ?? null,
                 };
             },
             listSheets: () =>
