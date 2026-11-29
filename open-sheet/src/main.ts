@@ -1,4 +1,4 @@
-import './style.css';
+import '../css/style.css';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/sheets-conditional-formatting-ui/lib/index.css';
 import { App } from './app';

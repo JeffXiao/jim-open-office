@@ -10,7 +10,7 @@
  * - dialog + light-dismiss-a-dialog: native <dialog> with closedby="any",
  *   autofocus on the safe action, returnValue read in the close listener,
  *   backdrop-click fallback where closedby is unsupported.
- * - css: cascade layers and design tokens live in style.css.
+ * - css: cascade layers and design tokens live in css/style.css.
  */
 
 import type { SignedInUser } from './auth';

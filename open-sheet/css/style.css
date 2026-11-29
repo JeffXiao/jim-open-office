@@ -1,0 +1,481 @@
+/**
+ * App-shell stylesheet. Only the shell is ours — the spreadsheet itself is
+ * rendered by Univer and styled by its own CSS.
+ *
+ * Applied guides (see the delivery disclosure):
+ * - css: cascade layers declared upfront, design tokens on :root, logical
+ *   properties, no global resets, no BEM.
+ * - dialog: dialog:modal scroll containment, backdrop styling, never set
+ *   display on dialog unconditionally.
+ */
+
+@layer reset, base, theme, components;
+
+@layer reset {
+    body {
+        margin: 0;
+    }
+
+    h1,
+    h2,
+    p {
+        margin: 0;
+    }
+
+    button {
+        font: inherit;
+    }
+}
+
+@layer base {
+    :root {
+        --color-text: #1f2328;
+        --color-text-muted: #59636e;
+        --color-bg: #ffffff;
+        --color-surface: #f6f8fa;
+        --color-border: #d1d9e0;
+        --color-accent: #0969da;
+        --color-accent-text: #ffffff;
+        --color-focus: #0969da;
+        --color-error: #cf222e;
+        --color-selected-bg: #ddf4ff;
+        --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
+        --space-sm: 0.5rem;
+        --space-md: 1rem;
+        --toolbar-button-size: 2rem;
+
+        color-scheme: light dark;
+        font-family: var(--font-sans);
+        color: var(--color-text);
+        background: var(--color-bg);
+    }
+
+    @media (prefers-color-scheme: dark) {
+        :root {
+            --color-text: #e6edf3;
+            --color-text-muted: #8d96a3;
+            --color-bg: #0d1117;
+            --color-surface: #161b22;
+            --color-border: #30363d;
+            --color-accent: #2f81f7;
+            --color-accent-text: #ffffff;
+            --color-focus: #2f81f7;
+            --color-error: #ff7b72;
+            --color-selected-bg: #0c2d6b;
+        }
+    }
+
+    body {
+        display: flex;
+        flex-direction: column;
+        block-size: 100dvh;
+    }
+}
+
+@layer components {
+    .app-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-sm) var(--space-md);
+        padding: var(--space-sm) var(--space-md);
+        background: var(--color-surface);
+        border-block-end: 1px solid var(--color-border);
+    }
+
+    .app-header h1 {
+        font-size: 1.1rem;
+        font-weight: 600;
+    }
+
+    .app-header h1 span {
+        font-weight: 400;
+        color: var(--color-text-muted);
+        font-size: 0.9rem;
+        margin-inline-start: var(--space-sm);
+    }
+
+    #app-toolbar {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-inline-start: auto;
+    }
+
+    #app-toolbar [role='group'] {
+        display: flex;
+        gap: calc(var(--space-sm) / 2);
+    }
+
+    #app-toolbar [role='separator'] {
+        inline-size: 1px;
+        block-size: 1.5rem;
+        background: var(--color-border);
+    }
+
+    #app-toolbar button {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        min-inline-size: var(--toolbar-button-size);
+        min-block-size: var(--toolbar-button-size);
+        padding-inline: 0.5rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        cursor: pointer;
+    }
+
+    #app-toolbar button:hover {
+        background: var(--color-surface);
+    }
+
+    #app-toolbar button:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+
+    #app-toolbar button svg {
+        inline-size: 1rem;
+        block-size: 1rem;
+        fill: currentColor;
+    }
+
+    #app-toolbar .auth-group {
+        align-items: center;
+    }
+
+    #app-toolbar .hidden {
+        display: none;
+    }
+
+    #signed-in-user {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: 0.9rem;
+        white-space: nowrap;
+    }
+
+    #signed-in-avatar {
+        inline-size: 1.5rem;
+        block-size: 1.5rem;
+        border-radius: 50%;
+    }
+
+    #univer-container {
+        flex: 1;
+        min-block-size: 0;
+    }
+
+    .app-footer {
+        padding: var(--space-sm) var(--space-md);
+        background: var(--color-surface);
+        border-block-start: 1px solid var(--color-border);
+        font-size: 0.85rem;
+        color: var(--color-text-muted);
+    }
+
+    dialog {
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        padding: var(--space-md);
+        max-inline-size: 28rem;
+    }
+
+    dialog:modal {
+        overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
+        background-color: rgb(0 0 0 / 0.5);
+    }
+
+    dialog h2 {
+        font-size: 1.05rem;
+        margin-block-end: var(--space-sm);
+    }
+
+    dialog form {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-sm);
+        margin-block-start: var(--space-md);
+    }
+
+    dialog form button {
+        min-block-size: var(--toolbar-button-size);
+        padding-inline: 0.75rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        cursor: pointer;
+    }
+
+    dialog form button[value='confirm'] {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: var(--color-accent-text);
+    }
+
+    dialog form button:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+
+    #solver-dialog {
+        inline-size: min(36rem, calc(100vw - 2rem));
+        max-inline-size: 36rem;
+        /* Modeless (show, not showModal): a non-modal dialog is
+         * position:absolute at its static place by default, so pin it
+         * centred like a modal. It scrolls internally when taller than
+         * the viewport instead of overflowing it. */
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        block-size: fit-content;
+        max-block-size: calc(100dvh - 2rem);
+        overflow: auto;
+        /* Above the sheet: Univer's canvas is z-index 8 and its menus
+         * reach 1420, so the panel needs a higher layer to stay clickable
+         * (a show() dialog is not in the top layer like a modal is). */
+        z-index: 1500;
+    }
+
+    #solver-form {
+        flex-direction: column;
+        justify-content: flex-start;
+        gap: var(--space-sm);
+        margin-block-start: var(--space-sm);
+    }
+
+    #solver-form .solver-field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+    }
+
+    #solver-form .solver-field input[type='text'],
+    #solver-form .solver-field select,
+    #solver-form .solver-constraint-edit input[type='text'],
+    #solver-form .solver-constraint-edit select {
+        min-block-size: var(--toolbar-button-size);
+        padding-inline: 0.5rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font: inherit;
+    }
+
+    #solver-form .solver-field input:focus-visible,
+    #solver-form .solver-field select:focus-visible,
+    #solver-form .solver-constraint-edit input:focus-visible,
+    #solver-form .solver-constraint-edit select:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+
+    #solver-form .solver-fieldset {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        padding: var(--space-sm);
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+    }
+
+    #solver-form .solver-fieldset label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+
+    #solver-form .solver-fieldset #solver-target {
+        flex: 1 1 8rem;
+    }
+
+    #solver-form .solver-check {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    #solver-form .solver-constraints {
+        max-block-size: 8rem;
+        overflow-y: auto;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+    }
+
+    #solver-form .solver-constraints li {
+        padding: 0.35rem 0.5rem;
+        border-block-end: 1px solid var(--color-border);
+        cursor: pointer;
+    }
+
+    #solver-form .solver-constraints li:last-child {
+        border-block-end: none;
+    }
+
+    #solver-form .solver-constraints li.selected {
+        background: var(--color-selected-bg);
+    }
+
+    #solver-form .solver-constraints .solver-empty {
+        color: var(--color-text-muted);
+        cursor: default;
+    }
+
+    #solver-form .solver-constraint-edit {
+        display: flex;
+        gap: var(--space-sm);
+        margin-block-start: var(--space-sm);
+    }
+
+    #solver-form .solver-constraint-edit input {
+        flex: 1;
+        min-inline-size: 0;
+    }
+
+    #solver-form .solver-constraint-actions {
+        display: flex;
+        gap: var(--space-sm);
+        margin-block-start: var(--space-sm);
+    }
+
+    #solver-form .solver-actions,
+    #solver-results .solver-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-sm);
+        margin-block-start: var(--space-sm);
+    }
+
+    #solver-form .solver-actions button,
+    #solver-results .solver-actions button {
+        min-block-size: var(--toolbar-button-size);
+        padding-inline: 0.75rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        cursor: pointer;
+    }
+
+    #solver-form .solver-actions button:focus-visible,
+    #solver-results .solver-actions button:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+
+    #solver-solve,
+    #solver-keep {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: var(--color-accent-text);
+    }
+
+    /* A disabled dialog button must look inert, not clickable: the
+       accent rule above would otherwise paint a disabled Solve
+       button exactly like an enabled one. This selector
+       (#solver-dialog button:disabled) outranks it, so the gray
+       wins for every dialog button while a run is in progress. */
+    #solver-dialog button:disabled {
+        background: var(--color-surface);
+        border-color: var(--color-border);
+        color: var(--color-text-muted);
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
+    #solver-error {
+        color: var(--color-error);
+        margin-block-end: var(--space-sm);
+    }
+
+    #solver-progress {
+        color: var(--color-text-muted);
+        font-size: 0.9rem;
+    }
+
+    #solver-optimal-note {
+        color: var(--color-text-muted);
+        font-size: 0.9rem;
+        margin-block: var(--space-sm) 0;
+    }
+
+    #solver-results h3 {
+        margin-block-start: var(--space-md);
+        font-size: 1rem;
+    }
+
+    #solver-results-list {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.25rem 1rem;
+        margin-block-start: var(--space-sm);
+    }
+
+    #solver-results-list dt {
+        color: var(--color-text-muted);
+    }
+
+    #solver-results-list dd {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+    }
+
+    #solver-dialog .hidden {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #app-toolbar button {
+        transition: none;
+    }
+}
+
+/*
+ * Left-align Univer's ribbon and toolbar on desktop widths.
+ *
+ * Univer centers its ribbon tabs and its formatting toolbar
+ * (justify-content: center on both rows), which leaves a wide empty
+ * strip on the left of a PC browser window. This app is a desktop
+ * browser app, so from tablet widths up both rows start at the left
+ * edge instead and the sheet uses the full width.
+ *
+ * These rules are deliberately NOT inside @layer components:
+ * Univer's utilities are unlayered, and unlayered author styles beat
+ * layered ones whatever the specificity, so a layered override would
+ * lose. Unlayered, the #univer-container ID plus the two classes
+ * outranks Univer's single-class utility.
+ *
+ * Each selector pairs Univer's centring class with a second class
+ * only that row carries, so Univer's buttons — which also use
+ * univer-justify-center to centre an icon inside the button — are
+ * untouched. The Solver dialog keeps its own centring, and the sheet
+ * grid (already full-width, starting at the left edge) is untouched.
+ * Below 48rem the override does not apply, so narrow (mobile)
+ * layouts keep Univer's default behaviour.
+ */
+@media (min-width: 48rem) {
+    #univer-container .univer-justify-center.univer-size-full {
+        justify-content: flex-start;
+    }
+
+    #univer-container .univer-divide-x.univer-justify-center {
+        justify-content: flex-start;
+    }
+}

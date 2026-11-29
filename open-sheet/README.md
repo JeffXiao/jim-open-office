@@ -84,7 +84,7 @@ Univer, not by our code.
 | `src/exporter.ts` | Snapshot → SheetJS .xlsx (formulas preserved). |
 | `src/importer.ts` | Local .xlsx/.xls file → snapshot (the exporter's mirror). |
 | `src/ui.ts` | Toolbar, status live region, reset, open, and Solver dialogs. |
-| `src/style.css` | Shell stylesheet (cascade layers, design tokens). |
+| `css/style.css` | Shell stylesheet (cascade layers, design tokens). |
 | `src/solver/engine.ts` | Pure optimizer (gradient L-BFGS + penalty, Nelder-Mead fallback): no Univer dependency. |
 | `src/solver/model.ts` | Sheet bridge: address parsing, trial writes, formula evaluation. |
 
