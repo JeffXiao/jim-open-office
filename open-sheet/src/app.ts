@@ -39,6 +39,7 @@ import type { Shell, SolverConstraintInput, SolverFormValues } from './ui';
 import {
     createConditionalFormattingDebug,
     openConditionalFormattingPanel,
+    registerConditionalFormattingFillColorEntry,
 } from './conditional-formatting';
 import type { ConditionalFormattingDebug } from './conditional-formatting';
 import { createSolver } from './solver/engine';
@@ -83,6 +84,8 @@ export type AiOfficeDebugHandle = {
         rawValue: unknown;
         formula: string;
         displayValue: string;
+        /** Fill color as stored ('' when none) — for the harness's fill check. */
+        background: string;
     } | null;
     listSheets: () => string[];
     getSignedInUser: () => SignedInUser | null;
@@ -176,9 +179,6 @@ export class App {
             onSolverOpen: () => {
                 this.handleSolverOpen();
             },
-            onConditionalFormatting: () => {
-                void this.handleConditionalFormattingOpen();
-            },
             onSolverSolve: (values, constraints) => {
                 void this.handleSolverSolve(values, constraints).catch((error: unknown) => {
                     console.error('Solver failed to start.', error);
@@ -217,6 +217,15 @@ export class App {
         });
         this.openWorkbook(saved ?? buildBlankWorkbookSnapshot());
         this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
+
+        // The Conditional formatting entry lives inside the fill-color
+        // popup (see src/conditional-formatting.ts). The sheets-ui plugin
+        // registers its toolbar menu in onReady, which only runs when
+        // the first workbook is created — so the registration must wait
+        // until after openWorkbook, not just after createUniver.
+        await registerConditionalFormattingFillColorEntry(univer, () => {
+            void this.handleConditionalFormattingOpen();
+        });
 
         window.addEventListener('pagehide', () => {
             void this.saveWorkbook();
@@ -887,6 +896,7 @@ export class App {
                     rawValue: range.getRawValue(),
                     formula: range.getFormula(),
                     displayValue: range.getDisplayValue(),
+                    background: range.getBackground(),
                 };
             },
             listSheets: () =>

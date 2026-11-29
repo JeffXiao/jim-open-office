@@ -189,16 +189,17 @@ async function main() {
 
             // The toolbar is Open / Export .xlsx / Reset / Solver /
             // Sign in: autosave already saves, so there is no Save button.
-            // Conditional formatting sits between Solver and Sign in.
+            // Conditional formatting moved out of the toolbar into the
+            // fill-color popup (see tests/verify-cf.mjs).
             const toolbarActions = await page
                 .locator('#app-toolbar button[data-action]')
                 .evaluateAll((buttons) =>
                     buttons.map((button) => button.getAttribute('data-action')),
                 );
             check(
-                'toolbar has Open, Export, Reset, Solver, Format, Sign in — and no Save button',
+                'toolbar has Open, Export, Reset, Solver, Sign in — and no Save or Format button',
                 JSON.stringify(toolbarActions) ===
-                    JSON.stringify(['open', 'export', 'reset', 'solver', 'format', 'signin', 'signout']),
+                    JSON.stringify(['open', 'export', 'reset', 'solver', 'signin', 'signout']),
                 toolbarActions.join(', '),
             );
 

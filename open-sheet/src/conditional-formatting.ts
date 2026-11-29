@@ -1,6 +1,6 @@
 /**
- * Conditional formatting: the Univer plugins, the toolbar entry point, and
- * the test/debug helpers for rules.
+ * Conditional formatting: the Univer plugins, the fill-color-popup entry
+ * point, and the test/debug helpers for rules.
  *
  * The feature itself is Univer's official
  * @univerjs/sheets-conditional-formatting (+ -ui) plugins, pinned to the
@@ -20,8 +20,11 @@
  */
 import '@univerjs/sheets-conditional-formatting/facade';
 import type { Univer } from '@univerjs/core';
+import { CommandType, ICommandService } from '@univerjs/core';
 import type { FUniver } from '@univerjs/presets';
 import type { FWorkbook } from '@univerjs/preset-sheets-core';
+import { SetBackgroundColorCommand } from '@univerjs/sheets';
+import { IMenuManagerService, MenuItemType } from '@univerjs/ui';
 import { OpenConditionalFormattingOperator } from '@univerjs/sheets-conditional-formatting-ui';
 import { ConditionalFormattingViewModel } from '@univerjs/sheets-conditional-formatting';
 import type { IConditionFormattingRule } from '@univerjs/sheets-conditional-formatting';
@@ -62,6 +65,75 @@ export async function openConditionalFormattingPanel(api: FUniver): Promise<bool
     return api.executeCommand(OpenConditionalFormattingOperator.id, {
         value: CF_PANEL_VIEW_RULE,
     });
+}
+
+/** Command that opens the rules panel; invoked from the fill-color popup. */
+export const OPEN_CF_PANEL_COMMAND_ID = 'app.command.open-conditional-formatting-panel';
+
+/**
+ * Move the Conditional formatting entry point into the fill-color popup.
+ *
+ * The popup is Univer's fill-color (SetBackgroundColor) menu item: a
+ * BUTTON_SELECTOR whose dropdown renders the color picker plus any menu
+ * items registered as children of that item's id — the same child-item
+ * mechanism Univer itself uses for the popup's Reset row
+ * (ResetBackgroundColorCommand, order 0). This registers an
+ * open-the-panel command and merges a "Conditional formatting…" row
+ * (order 1, right after Reset) under that id. No Univer code is patched:
+ * the command and the menu row are both public extension points.
+ *
+ * Call after the first workbook is created. The sheets-ui plugin
+ * registers its toolbar menu from SheetUIController, which is only
+ * instantiated in the plugin's onReady — and onReady runs when the
+ * first unit is created, i.e. inside createWorkbook, not inside
+ * createUniver. mergeMenu silently drops a merge whose key is missing,
+ * so this waits (bounded: 5s) for the key to appear before merging,
+ * and returns true only when the row is in place (verified by reading
+ * the menu back); the served-build harness is the real check.
+ */
+export async function registerConditionalFormattingFillColorEntry(
+    univer: Univer,
+    openPanel: () => void,
+): Promise<boolean> {
+    const injector = univer.__getInjector();
+    injector.get(ICommandService).registerCommand({
+        id: OPEN_CF_PANEL_COMMAND_ID,
+        type: CommandType.OPERATION,
+        handler: () => {
+            openPanel();
+            return true;
+        },
+    });
+    const menuManager = injector.get(IMenuManagerService);
+    // Wait for the sheets-ui toolbar menu to exist before merging (see
+    // the doc comment above); mergeMenu silently drops unknown keys.
+    const deadline = Date.now() + 5000;
+    while (
+        menuManager.getMenuByPositionKey(SetBackgroundColorCommand.id).length === 0 &&
+        Date.now() < deadline
+    ) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    menuManager.mergeMenu({
+        [SetBackgroundColorCommand.id]: {
+            [OPEN_CF_PANEL_COMMAND_ID]: {
+                order: 1,
+                menuItemFactory: () => ({
+                    id: OPEN_CF_PANEL_COMMAND_ID,
+                    commandId: OPEN_CF_PANEL_COMMAND_ID,
+                    title: 'Conditional formatting…',
+                    type: MenuItemType.BUTTON,
+                }),
+            },
+        },
+    });
+    const placed = menuManager
+        .getMenuByPositionKey(SetBackgroundColorCommand.id)
+        .some((schema) => schema.key === OPEN_CF_PANEL_COMMAND_ID);
+    if (!placed) {
+        console.error('Conditional formatting entry did not land in the fill-color popup.');
+    }
+    return placed;
 }
 
 /** Build the debug handle's conditional-formatting helpers. */

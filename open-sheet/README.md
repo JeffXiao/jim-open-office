@@ -149,9 +149,14 @@ Google Sheets-style single-color rules, built on Univer's official
 evaluation, the rules panel and rule editor, and live re-evaluation on
 edits and recalculation.
 
-Entry points: the **Conditional formatting** button in the app toolbar
-(next to Solver), or the Data tab's **Manage Conditional Formatting**
-ribbon item the plugin adds.
+Entry points: the **Conditional formatting…** row at the bottom of the
+fill-color popup (formatting toolbar's paint-bucket button; it sits
+right after the popup's Reset row), or the Data tab's **Manage
+Conditional Formatting** ribbon item the plugin adds. The row is a
+child menu item merged under the fill-color menu item — the same
+mechanism Univer itself uses for that popup's Reset row — and it opens
+the same rules panel the old toolbar button did. The toolbar button
+itself was removed Nov 29 at Jeff's request ("inside the color popup").
 
 Rule types (highlight-cell rules): number (greater/less/equal/not-equal,
 between/not-between), text (contains, starts/ends with, equal,

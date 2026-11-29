@@ -13,11 +13,6 @@
     <symbol id="open" viewBox="0 0 24 24">
       <path d="M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z"/>
     </symbol>
-    <!-- Material Symbols "format_color_fill" (paint bucket, Apache-2.0):
-         the fill-format mark for the Conditional formatting button. -->
-    <symbol id="format" viewBox="0 0 24 24">
-      <path d="M16.56 8.94L7.62 0 6.21 1.41l2.38 2.38-5.15 5.15c-.59.59-.59 1.54 0 2.12l5.5 5.5c.59.59 1.54.59 2.12 0l5.5-5.5c.59-.59.59-1.54 0-2.12zM5.21 10L10 5.21 14.79 10H5.21zM19 11.5s-2 2.17-2 3.5c0 1.1.9 2 2 2s2-.9 2-2c0-1.33-2-3.5-2-3.5z"/>
-    </symbol>
     <!-- "fx" glyph from @univerjs/icons (formula-function-icon, Apache-2.0),
          the sheet's own icon family. Used for Solver because the Material
          Symbols fetch for the "functions" icon timed out; this is the same

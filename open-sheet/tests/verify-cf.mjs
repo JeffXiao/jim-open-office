@@ -6,11 +6,13 @@
  *   npx vite build --outDir dist-cf && node tests/verify-cf.mjs
  * (the harness deletes dist-cf when it finishes, like verify-solver.mjs).
  *
- * Covers the served app end to end: the Format toolbar button opens the
- * rules panel, the panel's + opens the rule editor (with the fill-color
- * picker Jeff's screenshot shows), a rule added through the debug handle
- * fills the matching cell, editing the rule flips the match, the rule
- * survives a reload (IndexedDB autosave), and deleting it clears the fill.
+ * Covers the served app end to end: the Conditional formatting entry
+ * inside the fill-color popup opens the rules panel, picking a fill
+ * swatch still colors the cell, the panel's + opens the rule editor
+ * (with the fill-color picker Jeff's screenshot shows), a rule added
+ * through the debug handle fills the matching cell, editing the rule
+ * flips the match, the rule survives a reload (IndexedDB autosave),
+ * and deleting it clears the fill.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -115,10 +117,51 @@ try {
             { timeout: 10000 },
         );
 
-    // 1. The Format toolbar button is there, and opens the rules panel.
-    const formatButton = page.locator('[data-action="format"]');
-    check('Format toolbar button is visible', await formatButton.isVisible());
-    await formatButton.click();
+    // 1. The toolbar has no Format button anymore; the entry lives in the
+    // fill-color popup. Open the popup from the formatting toolbar's
+    // fill-color button (data-u-command is the menu item id). Univer also
+    // renders a hidden measuring copy of the toolbar inside
+    // .univer-invisible, so scope to the visible one.
+    const fillColorRoot = page.locator(
+        '[data-u-command="sheet.command.set-background-color"]:visible',
+    );
+    check('fill-color toolbar button is visible', await fillColorRoot.isVisible());
+    // The item is a BUTTON_SELECTOR: the first button applies the current
+    // color, the second (chevron) opens the popup — never click the first.
+    const fillButtons = fillColorRoot.locator('button');
+    check('fill-color item has main + trigger buttons', (await fillButtons.count()) === 2);
+    await fillButtons.nth(1).click();
+    const cfRow = page.locator('text=Conditional formatting…');
+    await cfRow.waitFor({ state: 'visible', timeout: 10000 });
+    check('fill-color popup shows the Conditional formatting entry', true);
+    // The popup is otherwise intact: swatches, More Colors, and Reset.
+    const popupText = await page.evaluate(() => document.body.innerText);
+    check(
+        'fill-color popup still has swatches, More Colors, and Reset',
+        popupText.includes('More Colors') && popupText.includes('Reset'),
+    );
+    await page.screenshot({ path: path.join(DIR, 'cf-popup.png') });
+
+    // 1b. Picking a fill swatch still colors the cell (A1 is selected).
+    await page
+        .locator('[data-u-comp="color-picker-presets"] button[aria-label="#F05252"]')
+        .click();
+    await page.waitForFunction(
+        () => window.__aiOffice.inspectCell('A1')?.background?.toLowerCase() === '#f05252',
+        null,
+        { timeout: 10000 },
+    );
+    const a1AfterFill = await page.evaluate(() => window.__aiOffice.inspectCell('A1'));
+    check(
+        'picking a fill swatch still colors the cell',
+        a1AfterFill?.background?.toLowerCase() === '#f05252',
+        JSON.stringify(a1AfterFill),
+    );
+
+    // 1c. Reopen the popup and use the entry: it opens the rules panel.
+    await fillButtons.nth(1).click();
+    await cfRow.waitFor({ state: 'visible', timeout: 10000 });
+    await cfRow.click();
     await page.waitForFunction(
         () => document.body.innerText.includes('Conditional Formatting'),
         null,
