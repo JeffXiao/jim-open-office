@@ -234,4 +234,46 @@ describe('snapshotToXlsxWorkbook', () => {
         expect(workbook.Sheets['Second']?.['B2']).toMatchObject({ t: 'n', v: 2 });
         expect(partial.SheetNames).toEqual(['Only']);
     });
+
+    it('writes Solver parameters as hidden solver_* defined names on the first sheet', () => {
+        const workbook = snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), {
+            objective: 'B1',
+            goal: 'min',
+            targetValue: '',
+            changing: 'A1:A2',
+            nonNegative: true,
+            method: 'grg',
+            constraints: [{ left: 'C1', operator: '>=', right: '1' }],
+        });
+        const byName = new Map(
+            (workbook.Workbook?.Names ?? []).map((entry) => [entry.Name, entry]),
+        );
+        expect(byName.get('solver_opt')).toMatchObject({
+            Ref: 'Sheet1!$B$1',
+            Hidden: true,
+        });
+        expect(byName.get('solver_adj')).toMatchObject({ Ref: 'Sheet1!$A$1:$A$2' });
+        expect(byName.get('solver_typ')).toMatchObject({ Ref: '2' });
+        expect(byName.get('solver_num')).toMatchObject({ Ref: '1' });
+        expect(byName.get('solver_lhs1')).toMatchObject({ Ref: 'Sheet1!$C$1' });
+        expect(byName.get('solver_rel1')).toMatchObject({ Ref: '3' });
+        expect(byName.get('solver_rhs1')).toMatchObject({ Ref: '1' });
+    });
+
+    it('writes no defined names without parameters, or with a half-filled form', () => {
+        expect(
+            snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot()).Workbook?.Names,
+        ).toBeUndefined();
+        expect(
+            snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), {
+                objective: '',
+                goal: 'max',
+                targetValue: '',
+                changing: '',
+                nonNegative: true,
+                method: 'grg',
+                constraints: [],
+            }).Workbook?.Names,
+        ).toBeUndefined();
+    });
 });

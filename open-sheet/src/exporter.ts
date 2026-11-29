@@ -6,6 +6,7 @@
 import type { IWorkbookData } from '@univerjs/core';
 import * as XLSX from 'xlsx';
 import { CONFIG } from './config';
+import { solverParamsToDefinedNames, type SolverParams } from './solver/params';
 
 type SnapshotCell = {
     v?: number | string | boolean | null;
@@ -106,8 +107,19 @@ function computeRef(
     return XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxRow, c: maxCol } });
 }
 
-/** Convert a whole workbook snapshot into a SheetJS workbook. */
-export function snapshotToXlsxWorkbook(snapshot: IWorkbookData): XLSX.WorkBook {
+/**
+ * Convert a whole workbook snapshot into a SheetJS workbook. When
+ * Solver parameters are given, they are written as Excel's hidden
+ * solver_* defined names on the first sheet — the same names the
+ * importer reads back — so an exported file round-trips its Solver
+ * model: open it again (here or in Excel) and the dialog prefills.
+ * Parameters that cannot name a model (a half-filled form) write no
+ * names at all, so the file carries no broken model.
+ */
+export function snapshotToXlsxWorkbook(
+    snapshot: IWorkbookData,
+    solverParams: SolverParams | null = null,
+): XLSX.WorkBook {
     const workbook = XLSX.utils.book_new();
     for (const sheetId of snapshot.sheetOrder) {
         const sheet = snapshot.sheets[sheetId];
@@ -117,11 +129,24 @@ export function snapshotToXlsxWorkbook(snapshot: IWorkbookData): XLSX.WorkBook {
         const worksheet = snapshotSheetToWorksheet(sheet, snapshot.styles);
         XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name ?? sheetId);
     }
+    if (solverParams !== null && snapshot.sheetOrder.length > 0) {
+        const firstSheetId = snapshot.sheetOrder[0];
+        const firstSheet =
+            firstSheetId === undefined ? undefined : snapshot.sheets[firstSheetId];
+        const firstSheetName = firstSheet?.name ?? firstSheetId ?? CONFIG.SHEET_NAME;
+        const names = solverParamsToDefinedNames(solverParams, firstSheetName);
+        if (names.length > 0) {
+            workbook.Workbook = { Names: names };
+        }
+    }
     return workbook;
 }
 
 /** Write the snapshot out as an .xlsx download in the browser. */
-export function exportSnapshotToXlsx(snapshot: IWorkbookData): void {
-    const workbook = snapshotToXlsxWorkbook(snapshot);
+export function exportSnapshotToXlsx(
+    snapshot: IWorkbookData,
+    solverParams: SolverParams | null = null,
+): void {
+    const workbook = snapshotToXlsxWorkbook(snapshot, solverParams);
     XLSX.writeFile(workbook, CONFIG.EXPORT_FILE_NAME);
 }

@@ -220,7 +220,18 @@ is running, and on the results view, so the solved values can be looked
 at in the sheet before choosing Keep Solution or Restore Original Values.
 Esc or the Close button dismisses it; dismissing after a solve keeps the
 solution (the same as Keep Solution), while dismissing mid-solve cancels
-the run and restores the original values. Opening an .xlsx that carries
+the run and restores the original values. The dialog remembers its
+parameters when it closes — even without solving — and they are saved
+with the workbook, so reopening the sheet later reopens the dialog
+prefilled: in the browser they travel as a field on the saved record
+(Univer's snapshot has no place for defined names), and an exported
+.xlsx carries them as Excel's own hidden `solver_*` defined names, so
+opening the exported file — here or in Excel — prefills the dialog from
+them. A half-filled form is remembered in the dialog but writes no
+names into an exported file, so a file never carries a broken model.
+Parameters persist 800ms after the dialog closes (the autosave delay),
+the same window cell edits have: closing the tab inside that window
+can still lose them, as it can a just-typed cell. Opening an .xlsx that carries
 a saved Excel Solver model (the `solver_*` defined names) prefills the
 dialog with that model — objective, goal, changing cells, constraints,
 non-negative, and method; a file without one leaves the dialog as it was.

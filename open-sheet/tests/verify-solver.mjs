@@ -26,8 +26,11 @@
  * that the dialog reopens prefilled with the last-used parameters, that
  * closing the dialog without solving keeps the parameters (Esc and Close
  * button paths, including a constraint typed but not yet added), that
- * invalid input shows an error, and that opening a file with a saved
- * Solver model prefills the dialog from it. It also checks the
+ * the parameters survive a save and reload (IndexedDB), that Export
+ * writes them as hidden solver_* defined names and opening the exported
+ * file prefills the dialog from them, that invalid input shows an
+ * error, and that opening a file with a saved Solver model prefills the
+ * dialog from it. It also checks the
  * "already optimal" note: shown when a solve starts at the optimum,
  * hidden after a genuine improvement, and hidden again when the dialog
  * reopens for a new solve. And that Solve stays disabled for the whole
@@ -104,6 +107,8 @@ const server = await serve();
 let browser = null;
 /** Synthetic .xlsx with a saved Solver model, written for the import check. */
 const fixturePath = path.join(DIR, 'solver-model-fixture.xlsx');
+/** The Export download, written for the persistence round-trip check. */
+const paramsExportPath = path.join(DIR, 'downloads', 'solver-params-workbook.xlsx');
 try {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -350,6 +355,92 @@ try {
             constraintsAfterClose.trim() === 'C1 >= 1A1 <= 0.9',
         constraintsAfterClose.trim(),
     );
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+
+    // ---- The parameters survive a save and reload (Jeff's Nov 29 report). ----
+    // The dialog writes no cells, so the parameters are only persisted
+    // by the autosave the close schedules (800ms) — wait past it, then
+    // reload and reopen the dialog: everything must still be there.
+    // (Waiting on the status text alone would return at once: the last
+    // save before the dialog work already set it.)
+    await page.waitForTimeout(1200);
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent === 'Workbook saved.',
+        null,
+        { timeout: 10000 },
+    );
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent?.startsWith('Ready') === true,
+        null,
+        { timeout: 15000 },
+    );
+    await page.locator('[data-action="solver"]').click();
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    const constraintsAfterReload = (await page.locator('#solver-constraints').textContent()) ?? '';
+    check(
+        'Solver parameters survive a save and reload (objective, changing, constraint)',
+        (await page.locator('#solver-objective').inputValue()) === 'C1' &&
+            (await page.locator('#solver-changing').inputValue()) === 'A1' &&
+            (await page.locator('input[name="solver-goal"][value="max"]').isChecked()) === true &&
+            constraintsAfterReload.trim() === 'C1 >= 1A1 <= 0.9',
+        constraintsAfterReload.trim(),
+    );
+
+    // ---- Export writes the parameters as hidden solver_* defined names. ----
+    // Download the workbook, read its defined names back with SheetJS,
+    // and open the downloaded file: the dialog must prefill from it —
+    // the full export → re-import round-trip.
+    const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
+    await page.locator('[data-action="export"]').click();
+    const download = await downloadPromise;
+    fs.mkdirSync(path.dirname(paramsExportPath), { recursive: true });
+    await download.saveAs(paramsExportPath);
+    const exported = XLSX.read(fs.readFileSync(paramsExportPath), { type: 'buffer' });
+    const exportedNames = new Map(
+        (exported.Workbook?.Names ?? []).map((entry) => [entry.Name, entry]),
+    );
+    check(
+        'export writes the Solver model as hidden solver_* defined names',
+        exportedNames.get('solver_opt')?.Ref === 'Sheet1!$C$1' &&
+            exportedNames.get('solver_adj')?.Ref === 'Sheet1!$A$1' &&
+            exportedNames.get('solver_typ')?.Ref === '1' &&
+            exportedNames.get('solver_num')?.Ref === '2' &&
+            exportedNames.get('solver_lhs1')?.Ref === 'Sheet1!$C$1' &&
+            exportedNames.get('solver_rel1')?.Ref === '3' &&
+            exportedNames.get('solver_rhs1')?.Ref === '1' &&
+            exportedNames.get('solver_lhs2')?.Ref === 'Sheet1!$A$1' &&
+            exportedNames.get('solver_rel2')?.Ref === '1' &&
+            exportedNames.get('solver_rhs2')?.Ref === '0.9' &&
+            exportedNames.get('solver_neg')?.Ref === '1' &&
+            exportedNames.get('solver_eng')?.Ref === '1' &&
+            exportedNames.get('solver_opt')?.Hidden === true,
+        JSON.stringify([...exportedNames.entries()].map(([name, entry]) => [name, entry.Ref])),
+    );
+    await page.locator('[data-action="open"]').click();
+    await page.locator('#open-file-input').setInputFiles(paramsExportPath);
+    await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('#open-dialog button[value="confirm"]').click();
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent === 'Opened solver-params-workbook.xlsx.',
+        null,
+        { timeout: 15000 },
+    );
+    await page.locator('[data-action="solver"]').click();
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    const constraintsAfterReimport = (await page.locator('#solver-constraints').textContent()) ?? '';
+    check(
+        'exported file re-import prefills the dialog from its Solver model',
+        (await page.locator('#solver-objective').inputValue()) === 'C1' &&
+            (await page.locator('#solver-changing').inputValue()) === 'A1' &&
+            (await page.locator('input[name="solver-goal"][value="max"]').isChecked()) === true &&
+            constraintsAfterReimport.trim() === 'C1 >= 1A1 <= 0.9',
+        constraintsAfterReimport.trim(),
+    );
+    // Leave the dialog open: the restore below fills the form in it.
+
     // Restore the problem-1 parameters so the next problem starts clean.
     await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
     await page.locator('#solver-constraints li', { hasText: 'A1 <= 0.9' }).click();
@@ -972,6 +1063,7 @@ try {
     server.close();
     fs.rmSync(DIST, { recursive: true, force: true });
     fs.rmSync(fixturePath, { force: true });
+    fs.rmSync(paramsExportPath, { force: true });
 }
 
 const failed = checks.filter((c) => !c.ok);

@@ -48,6 +48,7 @@ import { isEssentiallyOptimal } from './solver/results';
 import type { SolverGoal } from './solver/results';
 import { SolverModel, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
+import type { SolverParams } from './solver/params';
 
 /** Format a solver number for the results view (— when there is none). */
 function formatSolverNumber(value: number | null): string {
@@ -126,7 +127,7 @@ export class App {
         originals: OriginalCell[][];
     } | null = null;
     /** The Solver dialog's last-used parameters, for prefilling on reopen. */
-    #solverLastParams: (SolverFormValues & { constraints: SolverConstraintInput[] }) | null = null;
+    #solverLastParams: SolverParams | null = null;
 
     /** Create Univer, load the saved workbook (or a blank one), wire the shell. */
     async start(spriteUrl: string): Promise<void> {
@@ -215,7 +216,14 @@ export class App {
             console.error('Failed to load the saved workbook; starting from a blank workbook.', error);
             return null;
         });
-        this.openWorkbook(saved ?? buildBlankWorkbookSnapshot());
+        // A saved workbook brings its Solver parameters with it, so the
+        // dialog reopens prefilled after a reload exactly as it did
+        // before the reload. A record saved before the parameters field
+        // existed loads with null parameters and keeps the old behaviour.
+        if (saved?.solverParams != null) {
+            this.#solverLastParams = saved.solverParams;
+        }
+        this.openWorkbook(saved?.snapshot ?? buildBlankWorkbookSnapshot());
         this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
 
         // The Conditional formatting entry lives inside the fill-color
@@ -244,13 +252,13 @@ export class App {
         });
     }
 
-    /** Save the current workbook snapshot to IndexedDB. */
+    /** Save the current workbook snapshot and its Solver parameters to IndexedDB. */
     async saveWorkbook(): Promise<void> {
         if (this.#workbook === null) {
             return;
         }
         try {
-            await saveSnapshot(this.#workbook.save());
+            await saveSnapshot(this.#workbook.save(), this.#solverLastParams);
             this.setStatus(CONFIG.STATUS_SAVED);
         } catch (error) {
             console.error('Failed to save the workbook.', error);
@@ -266,13 +274,13 @@ export class App {
         }, CONFIG.AUTOSAVE_DELAY_MS);
     }
 
-    /** Export the current workbook as an .xlsx download. */
+    /** Export the current workbook as an .xlsx download, with its Solver model. */
     private exportXlsx(): void {
         if (this.#workbook === null) {
             return;
         }
         try {
-            exportSnapshotToXlsx(this.#workbook.save());
+            exportSnapshotToXlsx(this.#workbook.save(), this.#solverLastParams);
             this.setStatus(CONFIG.STATUS_EXPORTED);
         } catch (error) {
             console.error('Failed to export the workbook.', error);
@@ -852,6 +860,10 @@ export class App {
         if (current !== undefined) {
             this.#solverLastParams = { ...current, constraints: [...current.constraints] };
         }
+        // Closing the dialog writes no cells, so no edit would trigger
+        // the autosave — schedule one, so the remembered parameters are
+        // persisted promptly instead of only on the next edit or tab close.
+        this.scheduleAutosave();
         if (this.#solverStarting) {
             // Closed while the setup was still running: abandon it so
             // the setup never starts a run nobody can see.
