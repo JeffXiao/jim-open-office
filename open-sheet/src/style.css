@@ -433,3 +433,36 @@
         transition: none;
     }
 }
+
+/*
+ * Left-align Univer's ribbon and toolbar on desktop widths.
+ *
+ * Univer centers its ribbon tabs and its formatting toolbar
+ * (justify-content: center on both rows), which leaves a wide empty
+ * strip on the left of a PC browser window. This app is a desktop
+ * browser app, so from tablet widths up both rows start at the left
+ * edge instead and the sheet uses the full width.
+ *
+ * These rules are deliberately NOT inside @layer components:
+ * Univer's utilities are unlayered, and unlayered author styles beat
+ * layered ones whatever the specificity, so a layered override would
+ * lose. Unlayered, the #univer-container ID plus the two classes
+ * outranks Univer's single-class utility.
+ *
+ * Each selector pairs Univer's centring class with a second class
+ * only that row carries, so Univer's buttons — which also use
+ * univer-justify-center to centre an icon inside the button — are
+ * untouched. The Solver dialog keeps its own centring, and the sheet
+ * grid (already full-width, starting at the left edge) is untouched.
+ * Below 48rem the override does not apply, so narrow (mobile)
+ * layouts keep Univer's default behaviour.
+ */
+@media (min-width: 48rem) {
+    #univer-container .univer-justify-center.univer-size-full {
+        justify-content: flex-start;
+    }
+
+    #univer-container .univer-divide-x.univer-justify-center {
+        justify-content: flex-start;
+    }
+}

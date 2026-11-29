@@ -1,5 +1,6 @@
 import './style.css';
 import '@univerjs/preset-sheets-core/lib/index.css';
+import '@univerjs/sheets-conditional-formatting-ui/lib/index.css';
 import { App } from './app';
 import spriteUrl from './assets/icons/sprite.svg?url';
 

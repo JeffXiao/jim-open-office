@@ -29,6 +29,8 @@ integrity hash when installing dependencies.
 - One-click .xlsx export via SheetJS, with formulas preserved so Excel
   recalculates.
 - Open accepts .xlsx and .xls files up to 50 MiB.
+- Conditional formatting (single-color highlight rules) — see
+  "Conditional formatting" below.
 - A minimal app shell: toolbar (Export .xlsx / Reset),
   the sheet, a status line, and a native-dialog reset confirmation.
 - An optional Sign in button (Google). Signing in is never required: the
@@ -109,7 +111,14 @@ Two layers, each covering what the other cannot reach:
   engine and address parsing (Rosenbrock and quadratic minima, a
   constrained optimum, bounds, infeasible and unbounded problems,
   max-iterations, cancellation, and a 19-variable ratio problem against
-  its known answer).
+  its known answer). Conditional formatting adds 28 tests: every
+  condition type (number, between, text, empty, date-is-today, custom
+  formula, average, rank, duplicate/unique), range scoping, precedence
+  (newest wins, `stopIfTrue` suppresses lower rules), live re-evaluation
+  on edits, edit/delete rule, and a save/load round trip. Rule
+  evaluation is partly asynchronous (formula-driven rules settle through
+  the formula engine), so those tests poll for the expected verdict
+  instead of asserting immediately after a change.
 - `node tests/verify.mjs` — the served-build check (Playwright): the app
   boots in a real browser, the Univer sheet renders, formulas recalculate,
   save/reload persists, export downloads, and the reset dialog works.
@@ -122,18 +131,72 @@ Two layers, each covering what the other cannot reach:
   contents (values, a recalculated formula, a formatted cell), and the
   import survives a reload. Delete `dist-import/` afterwards — it is a
   verification artifact, not part of the project.
-- `npx vite build --outDir dist-solver && node tests/verify-solver.mjs` —
-  the Solver in a real browser (its own port, 4175): a 2-variable
-  constrained optimum, a 19-variable ratio problem with the same shape as
-  a portfolio-weight problem (weights ≥ 0, sum ≤ 1, each ≤ 0.2), the
-  modeless dialog (the sheet stays editable while it is open, before
-  solving and on the results view; its inputs are enabled when it reopens
-  after a solve), Keep leaving the solution in the cells, Restore
-  reverting to the originals, Esc after a solve keeping the solution,
-  Cancel restoring the original values, the dialog reopening prefilled,
-  a validation error on an empty objective, and opening a file with a
-  saved Solver model prefilling the dialog. Delete `dist-solver/`
-  afterwards — it is a verification artifact, not part of the project.
+- `npx vite build --outDir dist-cf && node tests/verify-cf.mjs` —
+  conditional formatting in a real browser (its own port, 4176): the
+  Format button opens the rules panel, the panel's + opens the rule
+  editor, the editor's fill-color button opens the preset-swatches
+  palette with More Colors, a rule added through the test hook fills the
+  matching cell, editing the rule flips the match, the rule survives a
+  reload, and deleting it clears the fill. Delete `dist-cf/` afterwards
+  — it is a verification artifact, not part of the project.
+
+## Conditional formatting
+
+Google Sheets-style single-color rules, built on Univer's official
+`@univerjs/sheets-conditional-formatting` and
+`@univerjs/sheets-conditional-formatting-ui` plugins, pinned to the same
+1.5.2 as the rest of the app. No custom rule engine: the plugins own
+evaluation, the rules panel and rule editor, and live re-evaluation on
+edits and recalculation.
+
+Entry points: the **Conditional formatting** button in the app toolbar
+(next to Solver), or the Data tab's **Manage Conditional Formatting**
+ribbon item the plugin adds.
+
+Rule types (highlight-cell rules): number (greater/less/equal/not-equal,
+between/not-between), text (contains, starts/ends with, equal,
+not-equal, empty/not-empty), date is (today, yesterday, tomorrow, last
+7 days, this/last/next week/month), top/bottom N and top/bottom N%,
+above/below average, duplicate/unique values, and custom formula.
+Color scales, data bars, and icon sets also ship with the plugin and
+appear in the panel, but are a follow-up, not covered by the tests here.
+
+Style picker: fill color (preset swatch palette plus More Colors, which
+opens a native color input), font color, bold / italic / underline /
+strikethrough, with a live preview. Two differences from Google Sheets
+worth knowing: the palette has **no Reset entry** (clear the fill by
+picking the white swatch or removing the style), and **text comparison
+is case-sensitive** in 1.5.2 — "Apple" does not contain "app" — despite
+the Univer docs page claiming case-insensitive matching.
+
+Precedence: when several rules match a cell, the newest rule wins each
+style property; a rule with **Stop If True** suppresses all lower rules.
+
+Persistence: rules live in the workbook snapshot's `resources`, so the
+IndexedDB autosave keeps them and a reload restores them (verified by
+the unit round-trip test and the served-build harness).
+
+Export/import: **rules do not survive .xlsx export or import.** SheetJS
+(Community Edition) has no conditional-formatting support, so the
+exporter writes values, formulas, and cell styles only — verified by
+exporting a workbook with a rule and grepping the unzipped .xlsx for
+`<conditionalFormatting` (absent). A rule survives in the browser
+workbook but not in an exported file, and an imported file's rules are
+not read.
+
+Safety: custom-formula rules are evaluated by Univer's formula engine,
+never by `eval` or `new Function` on user text. Rule ranges are clamped
+to the sheet by the plugin when it evaluates, so a rule stored with a
+range larger than the sheet cannot make evaluation loop over cells that
+do not exist. The .xlsx importer does not parse conditional formatting
+(SheetJS has no support for it), so no rule data enters the app from a
+file; rules only come from the panel, the test hook, or the user's own
+IndexedDB snapshot.
+
+Test hook: `window.__aiOffice` also exposes `{ listCfRules(),
+addCfRule(rule), setCfRule(cfId, rule), deleteCfRule(cfId),
+getCellCf(address) }` for the harness. The panel and editor are covered
+by `tests/verify-cf.mjs`, not by fakes.
 
 ## Solver
 

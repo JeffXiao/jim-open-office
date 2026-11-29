@@ -84,7 +84,10 @@ function buildFixture() {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
     fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });
-    XLSX.writeFile(workbook, FIXTURE);
+    // SheetJS 0.20.x's ESM build never wires Node's fs into writeFile
+    // (set_fs is only called from the CJS entry), so writeFile always
+    // throws "cannot save file" under ESM — write the buffer directly.
+    fs.writeFileSync(FIXTURE, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
 }
 
 const server = await serve();

@@ -179,4 +179,7 @@ export const CONFIG = Object.freeze({
     STATUS_SOLVER_INFEASIBLE:
         'Solver could not find a feasible solution — original values restored.',
     STATUS_SOLVER_RESTORED: 'Solver solution discarded — original values restored.',
+    /** Conditional formatting: the rules panel could not be opened. */
+    STATUS_CF_OPEN_FAILED:
+        'Conditional formatting could not open — see the browser console.',
 });

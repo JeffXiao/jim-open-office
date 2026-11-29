@@ -114,6 +114,50 @@ async function main() {
             // "Workbook saved." before this check reads the line.
             check('status line reports ready', /Ready|Workbook saved/.test(statusText), statusText);
 
+            // Desktop layout: the ribbon tabs and the formatting toolbar
+            // start at the left edge (Univer centers both by default;
+            // our CSS overrides that from tablet widths up), and the
+            // sheet canvas spans the full width from x=0. The canvas is
+            // sized a beat after Univer boots, so wait for it first.
+            await page.waitForFunction(
+                () =>
+                    [...document.querySelectorAll('#univer-container canvas')].some(
+                        (el) => el.getBoundingClientRect().height > 100,
+                    ),
+                null,
+                { timeout: 10000 },
+            );
+            const alignment = await page.evaluate(() => {
+                const leftEdge = (el) => {
+                    if (!el) return null;
+                    return Math.round(el.getBoundingClientRect().x);
+                };
+                const startTab = [...document.querySelectorAll('#univer-container button')].find(
+                    (el) => el.textContent.trim() === 'Start',
+                );
+                const undo = [...document.querySelectorAll('#univer-container button')].find((el) =>
+                    (el.getAttribute('aria-label') ?? '').toLowerCase().includes('undo'),
+                );
+                const sheetCanvas = [...document.querySelectorAll('#univer-container canvas')].find((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return rect.height > 100;
+                });
+                return {
+                    startTabX: leftEdge(startTab),
+                    undoX: leftEdge(undo),
+                    canvasX: leftEdge(sheetCanvas),
+                };
+            });
+            check(
+                'ribbon and toolbar start at the left edge on desktop',
+                alignment.startTabX !== null
+                    && alignment.startTabX < 50
+                    && alignment.undoX !== null
+                    && alignment.undoX < 50
+                    && alignment.canvasX === 0,
+                `Start tab x=${alignment.startTabX}, undo x=${alignment.undoX}, canvas x=${alignment.canvasX}`,
+            );
+
             // Optional sign-in: the button is there, nobody is signed in,
             // and the sheet works the same without signing in.
             const signinVisible = await page.locator('#signin-button').isVisible();
@@ -145,15 +189,16 @@ async function main() {
 
             // The toolbar is Open / Export .xlsx / Reset / Solver /
             // Sign in: autosave already saves, so there is no Save button.
+            // Conditional formatting sits between Solver and Sign in.
             const toolbarActions = await page
                 .locator('#app-toolbar button[data-action]')
                 .evaluateAll((buttons) =>
                     buttons.map((button) => button.getAttribute('data-action')),
                 );
             check(
-                'toolbar has Open, Export, Reset, Solver, Sign in — and no Save button',
+                'toolbar has Open, Export, Reset, Solver, Format, Sign in — and no Save button',
                 JSON.stringify(toolbarActions) ===
-                    JSON.stringify(['open', 'export', 'reset', 'solver', 'signin', 'signout']),
+                    JSON.stringify(['open', 'export', 'reset', 'solver', 'format', 'signin', 'signout']),
                 toolbarActions.join(', '),
             );
 

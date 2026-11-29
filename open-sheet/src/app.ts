@@ -7,10 +7,14 @@
  * need one.
  */
 import { createUniver, LocaleType, mergeLocales } from '@univerjs/presets';
-import type { FUniver } from '@univerjs/presets';
+import type { FUniver, Univer } from '@univerjs/presets';
 import type { FWorkbook } from '@univerjs/preset-sheets-core';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
+import { UniverSheetsConditionalFormattingPlugin } from '@univerjs/sheets-conditional-formatting';
+import UniverSheetsConditionalFormattingEnUS from '@univerjs/sheets-conditional-formatting/locale/en-US';
+import { UniverSheetsConditionalFormattingUIPlugin } from '@univerjs/sheets-conditional-formatting-ui';
+import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditional-formatting-ui/locale/en-US';
 import type { IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
@@ -32,6 +36,11 @@ import {
 import type { SignedInUser } from './auth';
 import { createShell } from './ui';
 import type { Shell, SolverConstraintInput, SolverFormValues } from './ui';
+import {
+    createConditionalFormattingDebug,
+    openConditionalFormattingPanel,
+} from './conditional-formatting';
+import type { ConditionalFormattingDebug } from './conditional-formatting';
 import { createSolver } from './solver/engine';
 import type { Solver, SolverEvaluation } from './solver/engine';
 import { isEssentiallyOptimal } from './solver/results';
@@ -78,9 +87,16 @@ export type AiOfficeDebugHandle = {
     listSheets: () => string[];
     getSignedInUser: () => SignedInUser | null;
     isSignInConfigured: () => boolean;
+    /** Conditional formatting (see src/conditional-formatting.ts). */
+    listCfRules: ConditionalFormattingDebug['listCfRules'];
+    addCfRule: ConditionalFormattingDebug['addCfRule'];
+    setCfRule: ConditionalFormattingDebug['setCfRule'];
+    deleteCfRule: ConditionalFormattingDebug['deleteCfRule'];
+    getCellCf: ConditionalFormattingDebug['getCellCf'];
 };
 
 export class App {
+    #univer: Univer | null = null;
     #univerAPI: FUniver | null = null;
     #workbook: FWorkbook | null = null;
     #shell: Shell | null = null;
@@ -111,11 +127,19 @@ export class App {
 
     /** Create Univer, load the saved workbook (or a blank one), wire the shell. */
     async start(spriteUrl: string): Promise<void> {
-        const { univerAPI } = createUniver({
+        const { univer, univerAPI } = createUniver({
             locale: LocaleType.EN_US,
             locales: {
-                [LocaleType.EN_US]: mergeLocales(UniverPresetSheetsCoreEnUS),
+                [LocaleType.EN_US]: mergeLocales(
+                    UniverPresetSheetsCoreEnUS,
+                    UniverSheetsConditionalFormattingEnUS,
+                    UniverSheetsConditionalFormattingUIEnUS,
+                ),
             },
+            plugins: [
+                UniverSheetsConditionalFormattingPlugin,
+                UniverSheetsConditionalFormattingUIPlugin,
+            ],
             presets: [
                 UniverSheetsCorePreset({
                     container: CONFIG.UNIVER_CONTAINER_ID,
@@ -125,6 +149,7 @@ export class App {
                 }),
             ],
         });
+        this.#univer = univer;
         this.#univerAPI = univerAPI;
 
         this.#shell = createShell(spriteUrl, {
@@ -150,6 +175,9 @@ export class App {
             },
             onSolverOpen: () => {
                 this.handleSolverOpen();
+            },
+            onConditionalFormatting: () => {
+                void this.handleConditionalFormattingOpen();
             },
             onSolverSolve: (values, constraints) => {
                 void this.handleSolverSolve(values, constraints).catch((error: unknown) => {
@@ -362,6 +390,22 @@ export class App {
         this.#signedInUser = null;
         this.#shell?.setSignedOut();
         this.setStatus(CONFIG.STATUS_SIGNED_OUT);
+    }
+
+    /** Open the conditional-formatting rules panel for the current selection. */
+    private async handleConditionalFormattingOpen(): Promise<void> {
+        if (this.#univerAPI === null) {
+            return;
+        }
+        try {
+            const opened = await openConditionalFormattingPanel(this.#univerAPI);
+            if (!opened) {
+                this.setStatus(CONFIG.STATUS_CF_OPEN_FAILED);
+            }
+        } catch (error) {
+            console.error('Failed to open conditional formatting.', error);
+            this.setStatus(CONFIG.STATUS_CF_OPEN_FAILED);
+        }
     }
 
     /** Open the Solver dialog, prefilled with the last-used parameters. */
@@ -849,6 +893,9 @@ export class App {
                 this.#workbook?.getSheets().map((sheet) => sheet.getSheetName()) ?? [],
             getSignedInUser: () => this.#signedInUser,
             isSignInConfigured: () => isSignInConfigured(),
+            // Conditional formatting: the workbook is replaced on Reset /
+            // Open, so the helpers resolve it on every call.
+            ...createConditionalFormattingDebug(this.#univer, () => this.#workbook),
         };
         (window as unknown as { __aiOffice?: AiOfficeDebugHandle }).__aiOffice = handle;
     }

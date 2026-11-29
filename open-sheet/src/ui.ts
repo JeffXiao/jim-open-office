@@ -30,6 +30,8 @@ export type ShellActions = {
     onSignOut: () => void;
     /** The Solver toolbar button was clicked. */
     onSolverOpen: () => void;
+    /** The Conditional formatting toolbar button was clicked. */
+    onConditionalFormatting: () => void;
     /** Solve was requested with the dialog's current inputs. */
     onSolverSolve: (values: SolverFormValues, constraints: SolverConstraintInput[]) => void;
     /** Cancel was clicked while a solve was running. */
@@ -104,7 +106,7 @@ export type Shell = {
 };
 
 /** All toolbar buttons carry one of these actions. */
-const TOOLBAR_ACTIONS = ['open', 'export', 'reset', 'solver', 'signin', 'signout'] as const;
+const TOOLBAR_ACTIONS = ['open', 'export', 'reset', 'solver', 'format', 'signin', 'signout'] as const;
 type ToolbarAction = (typeof TOOLBAR_ACTIONS)[number];
 
 function isToolbarAction(value: string | null): value is ToolbarAction {
@@ -427,6 +429,8 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
             actions.onExport();
         } else if (action === 'solver') {
             actions.onSolverOpen();
+        } else if (action === 'format') {
+            actions.onConditionalFormatting();
         } else if (action === 'signin') {
             actions.onSignIn();
         } else if (action === 'signout') {

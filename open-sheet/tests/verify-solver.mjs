@@ -812,7 +812,9 @@ try {
             { Name: 'solver_eng', Ref: '1' },
         ],
     };
-    XLSX.writeFile(fixture, fixturePath);
+    // See verify-import.mjs: SheetJS 0.20.x's ESM build never wires
+    // Node's fs into writeFile, so write the buffer directly.
+    fs.writeFileSync(fixturePath, XLSX.write(fixture, { type: 'buffer', bookType: 'xlsx' }));
     await page.locator('[data-action="open"]').click();
     await page.locator('#open-file-input').setInputFiles(fixturePath);
     await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
@@ -900,7 +902,7 @@ try {
                 { Name: 'solver_eng', Ref: '1' },
             ],
         };
-        XLSX.writeFile(keepWb, keep19FixturePath);
+        fs.writeFileSync(keep19FixturePath, XLSX.write(keepWb, { type: 'buffer', bookType: 'xlsx' }));
         const readWeights = async () => {
             const weights = [];
             for (let row = 31; row <= 49; row++) {
