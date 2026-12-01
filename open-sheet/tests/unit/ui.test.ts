@@ -8,7 +8,7 @@
  * createShell(), never at import time.
  */
 import { describe, expect, it } from 'vitest';
-import { isToolbarAction } from '../../src/ui';
+import { isToolbarAction, readUnsavedChangesChoice } from '../../src/ui';
 
 describe('isToolbarAction', () => {
     it('accepts every toolbar action the shell handles', () => {
@@ -35,5 +35,25 @@ describe('isToolbarAction', () => {
         expect(isToolbarAction('SOLVER')).toBe(false);
         expect(isToolbarAction(' solver')).toBe(false);
         expect(isToolbarAction('solver ')).toBe(false);
+    });
+});
+
+describe('readUnsavedChangesChoice', () => {
+    it('maps each dialog button value to its choice', () => {
+        expect(readUnsavedChangesChoice('save')).toBe('save');
+        expect(readUnsavedChangesChoice('discard')).toBe('discard');
+        expect(readUnsavedChangesChoice('cancel')).toBe('cancel');
+    });
+
+    it('treats a dismissal (empty returnValue) as Cancel, the safe choice', () => {
+        // Esc, a backdrop click, or the dialog's close control leaves
+        // returnValue as '' — nothing must be discarded on that path.
+        expect(readUnsavedChangesChoice('')).toBe('cancel');
+    });
+
+    it('treats any unexpected value as Cancel rather than discarding work', () => {
+        expect(readUnsavedChangesChoice('confirm')).toBe('cancel');
+        expect(readUnsavedChangesChoice('reset')).toBe('cancel');
+        expect(readUnsavedChangesChoice('SAVE')).toBe('cancel');
     });
 });

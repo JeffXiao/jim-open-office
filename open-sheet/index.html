@@ -54,11 +54,12 @@
       <h2 id="reset-title">Reset to a blank workbook?</h2>
       <p>
         This replaces the current workbook with an empty one.
-        Your edits will be lost.
+        Save a copy first, or your edits will be lost.
       </p>
       <form method="dialog">
         <button type="submit" value="cancel" autofocus>Cancel</button>
-        <button type="submit" value="confirm">Reset workbook</button>
+        <button type="submit" value="discard">Don't save</button>
+        <button type="submit" value="save">Save a copy</button>
       </form>
     </dialog>
     <dialog id="open-dialog" closedby="any" aria-labelledby="open-title">
@@ -66,11 +67,12 @@
       <p>
         This replaces the current workbook with the contents of
         <span id="open-file-name"></span>.
-        Your edits will be lost.
+        Save a copy first, or your edits will be lost.
       </p>
       <form method="dialog">
         <button type="submit" value="cancel" autofocus>Cancel</button>
-        <button type="submit" value="confirm">Open file</button>
+        <button type="submit" value="discard">Don't save</button>
+        <button type="submit" value="save">Save a copy</button>
       </form>
     </dialog>
     <dialog id="solver-dialog" closedby="closerequest" aria-labelledby="solver-title">

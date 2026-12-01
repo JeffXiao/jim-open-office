@@ -17,14 +17,19 @@ import type { SignedInUser } from './auth';
 import { CONFIG } from './config';
 import type { SavedSolver } from './solver/saved';
 
+/** What the user chose when asked about unsaved changes before a destructive action: save a copy first, proceed without saving, or cancel. */
+export type UnsavedChangesChoice = 'save' | 'discard' | 'cancel';
+
 export type ShellActions = {
     onExport: () => void;
-    /** Called with true when the user confirms the reset, false otherwise. */
-    onResetDecision: (confirmed: boolean) => void;
+    /** The Reset toolbar button was clicked: the app decides whether the sheet has data worth asking about. */
+    onResetRequest: () => void;
+    /** The reset dialog closed with the user's choice (dismissal counts as Cancel). */
+    onResetDecision: (decision: UnsavedChangesChoice) => void;
     /** A file was picked in the Open picker. */
     onOpenFile: (file: File) => void;
-    /** Called with true when the user confirms opening it, false otherwise. */
-    onOpenDecision: (confirmed: boolean) => void;
+    /** The open dialog closed with the user's choice (dismissal counts as Cancel). */
+    onOpenDecision: (decision: UnsavedChangesChoice) => void;
     /** The fallback Sign in button was clicked. */
     onSignIn: () => void;
     /** The Sign out button was clicked. */
@@ -138,6 +143,22 @@ type ToolbarAction = (typeof TOOLBAR_ACTIONS)[number];
  */
 export function isToolbarAction(value: string | null): value is ToolbarAction {
     return value !== null && (TOOLBAR_ACTIONS as readonly string[]).includes(value);
+}
+
+/**
+ * Map a dialog's returnValue to the unsaved-changes choice. The button
+ * values are 'save', 'discard', and 'cancel'; anything else — including
+ * '' from a dismissal (Esc, backdrop click, close control) — is Cancel,
+ * the safe choice that discards nothing. Pure, so it has unit tests.
+ */
+export function readUnsavedChangesChoice(value: string): UnsavedChangesChoice {
+    if (value === 'save') {
+        return 'save';
+    }
+    if (value === 'discard') {
+        return 'discard';
+    }
+    return 'cancel';
 }
 
 /**
@@ -523,8 +544,10 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
             actions.onSignIn();
         } else if (action === 'signout') {
             actions.onSignOut();
-        } else {
-            dialog.showModal();
+        } else if (action === 'reset') {
+            // The app decides: a blank sheet resets at once, a sheet with
+            // data shows the save prompt first.
+            actions.onResetRequest();
         }
     });
 
@@ -538,18 +561,20 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         }
     });
 
-    // The dialog reports its outcome through returnValue; '' means dismissed
-    // without choosing (Esc, backdrop click, or the close control).
+    // The dialogs report their outcome through returnValue: 'save',
+    // 'discard', or 'cancel' from the button pressed; '' means dismissed
+    // without choosing (Esc, backdrop click, or the close control), which
+    // counts as Cancel — nothing is discarded.
     dialog.addEventListener('close', () => {
-        const confirmed = dialog.returnValue === 'confirm';
+        const decision = readUnsavedChangesChoice(dialog.returnValue);
         dialog.returnValue = '';
-        actions.onResetDecision(confirmed);
+        actions.onResetDecision(decision);
     });
 
     openDialog.addEventListener('close', () => {
-        const confirmed = openDialog.returnValue === 'confirm';
+        const decision = readUnsavedChangesChoice(openDialog.returnValue);
         openDialog.returnValue = '';
-        actions.onOpenDecision(confirmed);
+        actions.onOpenDecision(decision);
     });
 
     // The Solver form submits on Solve; the app validates and runs the solve.

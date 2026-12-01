@@ -271,10 +271,19 @@ async function main() {
                 `A1: ${JSON.stringify(a1Exported)}`,
             );
 
-            // Reset dialog: open, cancel keeps the edit; open, confirm clears to blank.
+            // Reset save prompt: with data, Reset asks Save / Don't save /
+            // Cancel; on a blank sheet it resets at once with no dialog.
             await page.locator('[data-action="reset"]').click();
             await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
-            check('reset dialog opens (native <dialog>)', true);
+            check('reset dialog opens on a sheet with data (native <dialog>)', true);
+            const resetButtons = await page.locator('#reset-dialog button').allTextContents();
+            check(
+                "reset dialog offers Save a copy, Don't save, and Cancel",
+                resetButtons.includes('Save a copy') &&
+                    resetButtons.includes("Don't save") &&
+                    resetButtons.includes('Cancel'),
+                `buttons: ${JSON.stringify(resetButtons)}`,
+            );
             await page.locator('#reset-dialog button[value="cancel"]').click();
             await page.locator('#reset-dialog').waitFor({ state: 'hidden', timeout: 5000 });
             const a1AfterCancel = await cellRawValue(page, 'A1');
@@ -283,23 +292,69 @@ async function main() {
                 a1AfterCancel === 2,
                 `observed A1: ${JSON.stringify(a1AfterCancel)}`,
             );
+            // Don't save: resets without downloading anything.
             await page.locator('[data-action="reset"]').click();
             await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
-            await page.locator('#reset-dialog button[value="confirm"]').click();
+            await page.locator('#reset-dialog button[value="discard"]').click();
             await page.locator('#reset-dialog').waitFor({ state: 'hidden', timeout: 5000 });
-            const a1AfterReset = await page.waitForFunction(
-                () => {
-                    const cell = window.__aiOffice.inspectCell('A1');
-                    const raw = cell === null ? undefined : cell.rawValue;
-                    return raw === undefined || raw === null || raw === '' ? 'empty' : null;
-                },
-                null,
-                { timeout: 15000 },
-            ).then((handle) => handle.jsonValue());
+            const a1AfterDiscard = await page
+                .waitForFunction(
+                    () => {
+                        const cell = window.__aiOffice.inspectCell('A1');
+                        const raw = cell === null ? undefined : cell.rawValue;
+                        return raw === undefined || raw === null || raw === '' ? 'empty' : null;
+                    },
+                    null,
+                    { timeout: 15000 },
+                )
+                .then((handle) => handle.jsonValue());
             check(
-                'confirming reset restores a blank workbook',
-                a1AfterReset === 'empty',
-                `observed A1: ${JSON.stringify(a1AfterReset)}`,
+                "choosing Don't save restores a blank workbook",
+                a1AfterDiscard === 'empty',
+                `observed A1: ${JSON.stringify(a1AfterDiscard)}`,
+            );
+            // Save a copy: downloads the workbook with the edit, then resets.
+            await page.evaluate(() => {
+                window.__aiOffice.setCell('A1', 7);
+            });
+            const saveDownloadPromise = page.waitForEvent('download', { timeout: 15000 });
+            await page.locator('[data-action="reset"]').click();
+            await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
+            await page.locator('#reset-dialog button[value="save"]').click();
+            const saveDownload = await saveDownloadPromise;
+            const saveDownloadPath = path.join(DIR, 'downloads', 'reset-save-copy.xlsx');
+            fs.mkdirSync(path.dirname(saveDownloadPath), { recursive: true });
+            await saveDownload.saveAs(saveDownloadPath);
+            const savedCopy = XLSX.read(fs.readFileSync(saveDownloadPath), { type: 'buffer' });
+            const savedA1 = savedCopy.Sheets['Sheet1']?.['A1'];
+            check(
+                'Save a copy downloads the workbook with the edit',
+                savedA1?.v === 7,
+                `A1 in saved copy: ${JSON.stringify(savedA1)}`,
+            );
+            await page.locator('#reset-dialog').waitFor({ state: 'hidden', timeout: 5000 });
+            const a1AfterSave = await page
+                .waitForFunction(
+                    () => {
+                        const cell = window.__aiOffice.inspectCell('A1');
+                        const raw = cell === null ? undefined : cell.rawValue;
+                        return raw === undefined || raw === null || raw === '' ? 'empty' : null;
+                    },
+                    null,
+                    { timeout: 15000 },
+                )
+                .then((handle) => handle.jsonValue());
+            check(
+                'Save a copy resets to a blank workbook after downloading',
+                a1AfterSave === 'empty',
+                `observed A1: ${JSON.stringify(a1AfterSave)}`,
+            );
+            // Reset on a blank sheet: no dialog at all, it just resets.
+            await page.locator('[data-action="reset"]').click();
+            await page.waitForTimeout(500);
+            check(
+                'reset on a blank sheet shows no dialog',
+                !(await page.locator('#reset-dialog').isVisible()),
             );
 
             check(

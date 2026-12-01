@@ -15,7 +15,7 @@ import { UniverSheetsConditionalFormattingPlugin } from '@univerjs/sheets-condit
 import UniverSheetsConditionalFormattingEnUS from '@univerjs/sheets-conditional-formatting/locale/en-US';
 import { UniverSheetsConditionalFormattingUIPlugin } from '@univerjs/sheets-conditional-formatting-ui';
 import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditional-formatting-ui/locale/en-US';
-import type { IWorkbookData } from '@univerjs/core';
+import type { ICellData, IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
 import { deleteSnapshot, loadSnapshot, saveSavedSolvers, saveSnapshot } from './storage';
@@ -35,7 +35,7 @@ import {
 } from './auth';
 import type { SignedInUser } from './auth';
 import { createShell } from './ui';
-import type { Shell, SolverConstraintInput, SolverFormValues } from './ui';
+import type { Shell, SolverConstraintInput, SolverFormValues, UnsavedChangesChoice } from './ui';
 import {
     createConditionalFormattingDebug,
     openConditionalFormattingPanel,
@@ -92,6 +92,33 @@ export type AiOfficeDebugHandle = {
     deleteCfRule: ConditionalFormattingDebug['deleteCfRule'];
     getCellCf: ConditionalFormattingDebug['getCellCf'];
 };
+
+/**
+ * True when a workbook snapshot holds any cell value or formula — i.e.
+ * replacing the workbook would lose work. A blank workbook has no
+ * cellData at all, so this is false for it; a cell whose value is null
+ * or an empty string, and a cell with no formula, do not count.
+ * Pure, so it has unit tests; the app uses it for the dirty check behind
+ * the Reset and Open save prompts.
+ */
+export function snapshotHasData(snapshot: IWorkbookData): boolean {
+    for (const sheet of Object.values(snapshot.sheets)) {
+        const cellData = sheet.cellData ?? {};
+        for (const row of Object.values(cellData)) {
+            // The row is a map from column index to cell; typed as unknown
+            // by the snapshot type, so read each entry as ICellData.
+            for (const cell of Object.values(row) as ICellData[]) {
+                if (cell.v !== undefined && cell.v !== null && cell.v !== '') {
+                    return true;
+                }
+                if (typeof cell.f === 'string' && cell.f.length > 0) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
 export class App {
     #univer: Univer | null = null;
@@ -163,16 +190,31 @@ export class App {
             onExport: () => {
                 this.exportXlsx();
             },
-            onResetDecision: (confirmed) => {
-                if (confirmed) {
+            onResetRequest: () => {
+                // A blank sheet has nothing to lose, so Reset goes straight
+                // through; a sheet with data asks first (Save / Don't save /
+                // Cancel) so a stray click cannot wipe the work.
+                if (this.isWorkbookDirty()) {
+                    this.#shell?.openResetDialog();
+                } else {
                     void this.resetWorkbook();
                 }
+            },
+            onResetDecision: (decision) => {
+                if (decision === 'save') {
+                    // Export the current workbook first, then reset.
+                    this.exportXlsx();
+                    void this.resetWorkbook();
+                } else if (decision === 'discard') {
+                    void this.resetWorkbook();
+                }
+                // 'cancel' (or a dismissal) does nothing.
             },
             onOpenFile: (file) => {
                 void this.handleOpenFile(file);
             },
-            onOpenDecision: (confirmed) => {
-                void this.handleOpenDecision(confirmed);
+            onOpenDecision: (decision) => {
+                void this.handleOpenDecision(decision);
             },
             onSignIn: () => {
                 this.handleSignInClick();
@@ -341,6 +383,15 @@ export class App {
         this.setStatus(status);
     }
 
+    /** True when the current workbook holds any cell value or formula. */
+    private isWorkbookDirty(): boolean {
+        const workbook = this.#workbook;
+        if (workbook === null) {
+            return false;
+        }
+        return snapshotHasData(workbook.save());
+    }
+
     /** Replace the workbook with a fresh blank one. */
     private async resetWorkbook(): Promise<void> {
         await deleteSnapshot().catch((error: unknown) => {
@@ -372,15 +423,28 @@ export class App {
             snapshot: opened.snapshot,
             solverParams: opened.solverParams,
         };
-        this.#shell?.openConfirmDialog(file.name);
+        // A blank sheet has nothing to lose, so the file opens at once;
+        // a sheet with data asks first (Save / Don't save / Cancel).
+        if (this.isWorkbookDirty()) {
+            this.#shell?.openConfirmDialog(file.name);
+        } else {
+            void this.handleOpenDecision('discard');
+        }
     }
 
-    /** Replace the workbook with the pending file, when the user confirms. */
-    private async handleOpenDecision(confirmed: boolean): Promise<void> {
+    /**
+     * Replace the workbook with the pending file, per the user's choice.
+     * 'save' exports the current workbook first; 'discard' opens the file
+     * without saving; 'cancel' (or a dismissal) leaves everything as is.
+     */
+    private async handleOpenDecision(decision: UnsavedChangesChoice): Promise<void> {
         const pending = this.#pendingOpen;
         this.#pendingOpen = null;
-        if (!confirmed || pending === null) {
+        if (decision === 'cancel' || pending === null) {
             return;
+        }
+        if (decision === 'save') {
+            this.exportXlsx();
         }
         // A file with a saved Solver model prefills the dialog; a file
         // without one leaves the last-used parameters untouched.

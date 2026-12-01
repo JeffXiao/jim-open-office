@@ -465,7 +465,7 @@ try {
     await page.locator('[data-action="open"]').click();
     await page.locator('#open-file-input').setInputFiles(paramsExportPath);
     await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#open-dialog button[value="confirm"]').click();
+    await page.locator('#open-dialog button[value="discard"]').click();
     await page.waitForFunction(
         () => document.querySelector('#status')?.textContent === 'Opened solver-params-workbook.xlsx.',
         null,
@@ -1055,7 +1055,7 @@ try {
     await page.locator('[data-action="open"]').click();
     await page.locator('#open-file-input').setInputFiles(fixturePath);
     await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#open-dialog button[value="confirm"]').click();
+    await page.locator('#open-dialog button[value="discard"]').click();
     await page.waitForFunction(
         () => document.querySelector('#status')?.textContent === 'Opened solver-model-fixture.xlsx.',
         null,
@@ -1150,7 +1150,7 @@ try {
         await page.locator('[data-action="open"]').click();
         await page.locator('#open-file-input').setInputFiles(keep19FixturePath);
         await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
-        await page.locator('#open-dialog button[value="confirm"]').click();
+        await page.locator('#open-dialog button[value="discard"]').click();
         await page.waitForFunction(
             () => document.querySelector('#status')?.textContent === 'Opened keep19-fixture.xlsx.',
             null,

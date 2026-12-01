@@ -6,9 +6,11 @@
  *   npx vite build --outDir dist-import && node tests/verify-import.mjs
  *
  * Creates a test .xlsx with SheetJS, picks it in the Open picker, and
- * checks both paths: Cancel leaves the workbook untouched, Confirm replaces
- * it with the file's contents (values, a recalculated formula, and the
- * formatted cell) and the import survives a reload.
+ * checks the save prompt: Cancel leaves the workbook untouched, Save a
+ * copy downloads the current workbook then opens the file, Don't save
+ * opens the file without downloading, and opening on a blank sheet asks
+ * nothing. The import (values, a recalculated formula, and the formatted
+ * cell) survives a reload.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -136,15 +138,35 @@ try {
     await openDialog.waitFor({ state: 'visible', timeout: 5000 });
     const dialogText = (await openDialog.textContent()) ?? '';
     check('confirm dialog names the picked file', dialogText.includes('import-fixture.xlsx'), dialogText.trim().slice(0, 80));
+    const openButtons = await openDialog.locator('button').allTextContents();
+    check(
+        "open dialog offers Save a copy, Don't save, and Cancel",
+        openButtons.includes('Save a copy') &&
+            openButtons.includes("Don't save") &&
+            openButtons.includes('Cancel'),
+        `buttons: ${JSON.stringify(openButtons)}`,
+    );
     await openDialog.locator('button[value="cancel"]').click();
     await openDialog.waitFor({ state: 'hidden', timeout: 5000 });
     check('cancel keeps the workbook', (await inspect('A1'))?.rawValue === 99);
 
-    // Confirm path: pick again, confirm, contents land.
+    // Save path: pick again, save a copy, the current workbook downloads
+    // and the file opens.
     await openButton.click();
+    const openSaveDownloadPromise = page.waitForEvent('download', { timeout: 15000 });
     await fileInput.setInputFiles(FIXTURE);
     await openDialog.waitFor({ state: 'visible', timeout: 5000 });
-    await openDialog.locator('button[value="confirm"]').click();
+    await openDialog.locator('button[value="save"]').click();
+    const openSaveDownload = await openSaveDownloadPromise;
+    const openSavePath = path.join(DIR, 'downloads', 'open-save-copy.xlsx');
+    fs.mkdirSync(path.dirname(openSavePath), { recursive: true });
+    await openSaveDownload.saveAs(openSavePath);
+    const openSavedCopy = XLSX.read(fs.readFileSync(openSavePath), { type: 'buffer' });
+    check(
+        'Save a copy downloads the current workbook before opening',
+        openSavedCopy.Sheets['Sheet1']?.['A1']?.v === 99,
+        `A1 in saved copy: ${JSON.stringify(openSavedCopy.Sheets['Sheet1']?.['A1'])}`,
+    );
     await page.waitForFunction(
         () => document.querySelector('#status')?.textContent === 'Opened import-fixture.xlsx.',
         null,
@@ -170,6 +192,21 @@ try {
     const sheets = await page.evaluate(() => window.__aiOffice.listSheets());
     check('sheet list is the imported sheet', JSON.stringify(sheets) === JSON.stringify(['Sheet1']));
 
+    // Don't save path: mark the sheet, pick the file again, discard the
+    // marker and open the file without downloading anything.
+    await page.evaluate(() => window.__aiOffice.setCell('A1', 55));
+    check('marker cell set (A1 = 55)', (await inspect('A1'))?.rawValue === 55);
+    await openButton.click();
+    await fileInput.setInputFiles(FIXTURE);
+    await openDialog.waitFor({ state: 'visible', timeout: 5000 });
+    await openDialog.locator('button[value="discard"]').click();
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent === 'Opened import-fixture.xlsx.',
+        null,
+        { timeout: 5000 },
+    );
+    check("Don't save opens the file, discarding the marker", (await inspect('A1'))?.rawValue === 2);
+
     // The import persists: reload and the imported values are still there.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
@@ -184,6 +221,35 @@ try {
         (await page.locator('#workbook-name').textContent()) === 'import-fixture.xlsx',
         (await page.locator('#workbook-name').textContent()) ?? '',
     );
+
+    // Opening a file on a blank sheet asks nothing: reset to blank first,
+    // then pick the file — no open dialog, the file opens at once.
+    const resetDialog = page.locator('#reset-dialog');
+    await page.locator('[data-action="reset"]').click();
+    await resetDialog.waitFor({ state: 'visible', timeout: 5000 });
+    await resetDialog.locator('button[value="discard"]').click();
+    await resetDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    // The reset replaces the workbook asynchronously; wait for A1 to clear.
+    await page.waitForFunction(
+        () => {
+            const cell = window.__aiOffice.inspectCell('A1');
+            const raw = cell === null ? undefined : cell.rawValue;
+            return raw === undefined || raw === null || raw === '';
+        },
+        null,
+        { timeout: 15000 },
+    );
+    check('sheet is blank after reset', true);
+    await openButton.click();
+    await fileInput.setInputFiles(FIXTURE);
+    await page.waitForTimeout(500);
+    check('opening on a blank sheet shows no dialog', !(await openDialog.isVisible()));
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent === 'Opened import-fixture.xlsx.',
+        null,
+        { timeout: 5000 },
+    );
+    check('file opens at once on a blank sheet', (await inspect('A1'))?.rawValue === 2);
 
     check('no page errors or failed requests', errors.length === 0, errors.join('; '));
 } finally {
