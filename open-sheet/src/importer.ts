@@ -100,24 +100,32 @@ function worksheetToSheet(
         maxRow = Math.max(maxRow, r);
         maxCol = Math.max(maxCol, c);
     }
+    const cols = worksheet['!cols'];
+    const columnData: Record<string, { w?: number }> = {};
+    let maxWidthCol = -1;
+    if (Array.isArray(cols)) {
+        cols.forEach((col, index) => {
+            if (col !== undefined && typeof col.wpx === 'number') {
+                columnData[index] = { w: col.wpx };
+                maxWidthCol = Math.max(maxWidthCol, index);
+            }
+        });
+    }
     const sheet: IWorkbookData['sheets'][string] = {
         id: sheetId,
         name: sheetName,
         cellData,
         rowCount: Math.max(DEFAULT_ROW_COUNT, maxRow + 1),
-        columnCount: Math.max(DEFAULT_COLUMN_COUNT, maxCol + 1),
+        // The grid must reach past the last cell when the file gives a
+        // column beyond it an explicit width: those columns are part of
+        // the file's layout (empty but sized), and a grid that ends at
+        // the last cell makes them disappear on open. So the column
+        // count takes the widest of the default, the last cell, and the
+        // last column with a width.
+        columnCount: Math.max(DEFAULT_COLUMN_COUNT, maxCol + 1, maxWidthCol + 1),
     };
-    const cols = worksheet['!cols'];
-    if (Array.isArray(cols)) {
-        const columnData: Record<string, { w?: number }> = {};
-        cols.forEach((col, index) => {
-            if (col !== undefined && typeof col.wpx === 'number') {
-                columnData[index] = { w: col.wpx };
-            }
-        });
-        if (Object.keys(columnData).length > 0) {
-            sheet.columnData = columnData as IWorkbookData['sheets'][string]['columnData'];
-        }
+    if (Object.keys(columnData).length > 0) {
+        sheet.columnData = columnData as IWorkbookData['sheets'][string]['columnData'];
     }
     return sheet;
 }

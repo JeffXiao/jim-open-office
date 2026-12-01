@@ -180,8 +180,11 @@ describe('snapshotToXlsxWorkbook', () => {
         );
         const sheet = workbook.Sheets['Sheet1'];
         expect(sheet?.['A1']?.z).toBe('0.00%');
-        // A style given as an object instead of an id resolves to nothing.
-        expect(sheet?.['A2']?.z).toBeUndefined();
+        // A style given inline (the object itself, not an id into the
+        // map) resolves to its own pattern too — Univer returns styles
+        // in either form, and dropping the inline one would lose the
+        // format on export.
+        expect(sheet?.['A2']?.z).toBe('0.00%');
     });
 
     it('carries column widths across as pixel widths', () => {
@@ -340,7 +343,10 @@ describe('snapshotToXlsxWorkbook', () => {
                     sheets: {
                         'sheet-1': {
                             name: 'Sheet1',
-                            cells: { A1: { v: 5, f: '=SUM(A1:A1)', s: 'fmt-1' } },
+                            cells: {
+                                A1: { v: 5, f: '=SUM(A1:A1)', s: 'fmt-1' },
+                                A2: { v: 0.05, f: '=A1/100', s: { n: { pattern: '0.00%' } } },
+                            },
                         },
                     },
                     styles: { 'fmt-1': { n: { pattern: '0.00%' } } },
@@ -350,6 +356,8 @@ describe('snapshotToXlsxWorkbook', () => {
         const sheet = workbook.Sheets['Sheet1'];
         expect(sheet?.['A1']).toMatchObject({ t: 'n', f: 'SUM(A1:A1)', v: 5 });
         expect(sheet?.['A1']?.z).toBe('0.00%');
+        // An inline style on a formula cell keeps its format too.
+        expect(sheet?.['A2']?.z).toBe('0.00%');
     });
 
     it('keeps a formula written without a leading =', () => {

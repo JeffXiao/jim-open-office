@@ -137,6 +137,22 @@ describe('xlsxWorkbookToSnapshot', () => {
         expect(imported?.columnCount).toBe(27);
     });
 
+    it('grows the grid to the widest column with an explicit width, past the data', () => {
+        // Data only in A1, but the file sizes columns out to AD (index
+        // 29): those empty-but-sized columns are part of the layout,
+        // and a grid that ends at the last cell makes them disappear.
+        const sheet = XLSX.utils.aoa_to_sheet([[1]]);
+        const cols: XLSX.ColInfo[] = [];
+        cols[26] = { wpx: 120 };
+        cols[29] = { wpx: 80 };
+        sheet['!cols'] = cols;
+        const snapshot = xlsxWorkbookToSnapshot(makeWorkbook({ Sheet1: sheet }));
+        const sheetId = snapshot.sheetOrder[0];
+        const imported = sheetId === undefined ? undefined : snapshot.sheets[sheetId];
+        expect(imported?.columnCount).toBe(30);
+        expect(imported?.columnData).toMatchObject({ '26': { w: 120 }, '29': { w: 80 } });
+    });
+
     it('stays at the blank size for a small file', () => {
         const sheet = XLSX.utils.aoa_to_sheet([[1]]);
         const snapshot = xlsxWorkbookToSnapshot(makeWorkbook({ Sheet1: sheet }));

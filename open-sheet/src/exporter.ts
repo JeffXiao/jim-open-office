@@ -14,16 +14,29 @@ type SnapshotCell = {
     s?: string | Record<string, unknown> | null;
 };
 
-/** Resolve a cell's number-format pattern from the workbook's style map. */
+/**
+ * Resolve a cell's number-format pattern from the workbook's style map.
+ * A cell's style is usually a string id into the shared styles map, but
+ * Univer may also return it inline (the cell's `s` is the style object
+ * itself) — for example after a style was set through the API rather
+ * than loaded from a file. Both forms carry the pattern under `n`,
+ * and both must resolve, or the export silently drops the format and
+ * the reopened file shows the raw value (a % cell comes back as a
+ * small decimal in scientific notation). So the lookup accepts either.
+ */
 function stylePattern(
     styles: IWorkbookData['styles'],
     style: SnapshotCell['s'],
 ): string | undefined {
-    if (typeof style !== 'string') {
-        return undefined;
+    if (typeof style === 'string') {
+        const styleData = styles[style] as { n?: { pattern?: string } } | undefined;
+        return styleData?.n?.pattern;
     }
-    const styleData = styles[style] as { n?: { pattern?: string } } | undefined;
-    return styleData?.n?.pattern;
+    if (typeof style === 'object' && style !== null) {
+        const inline = style as { n?: { pattern?: string } };
+        return inline.n?.pattern;
+    }
+    return undefined;
 }
 
 /** Convert one Univer sheet's cell data into a SheetJS worksheet object. */
