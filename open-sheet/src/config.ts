@@ -15,6 +15,13 @@ export const CONFIG = Object.freeze({
     /** Workbook and sheet ids (stable across save / reload). */
     WORKBOOK_ID: 'open-sheet-workbook',
     WORKBOOK_NAME: 'Untitled',
+    /**
+     * Longest file name kept in the stored record and shown in the
+     * header. File names come from the operating system (255 bytes is
+     * the usual per-name limit), so a stored name longer than this is
+     * treated as corrupt and dropped rather than shown.
+     */
+    WORKBOOK_MAX_FILE_NAME_LENGTH: 255,
     SHEET_ID: 'sheet-1',
     SHEET_NAME: 'Sheet1',
     /** How long to wait after the last edit before autosaving, in ms. */
@@ -210,6 +217,19 @@ export const CONFIG = Object.freeze({
     SOLVER_MAX_VARIABLES: 100,
     SOLVER_MAX_CONSTRAINTS: 100,
     SOLVER_MAX_CONSTRAINT_CELLS: 1000,
+    /**
+     * Saved Solver models (the dialog's "Saved model" menu): at most this
+     * many named setups are kept with the workbook. The cap bounds the
+     * stored record and keeps the menu usable; the oldest model is
+     * dropped when a save would exceed it. Pinned by tests.
+     */
+    SOLVER_MAX_SAVED_MODELS: 50,
+    /**
+     * Saved Solver models: a name is at most this many characters. The
+     * dialog sets the input's maxlength from it, and stored names longer
+     * than this are dropped when a record is read back. Pinned by tests.
+     */
+    SOLVER_MAX_SAVED_NAME_LENGTH: 100,
     /**
      * Google sign-in (optional). Paste the OAuth 2.0 client ID here
      * (ends in .apps.googleusercontent.com; Authorized JavaScript origin

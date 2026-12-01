@@ -151,6 +151,11 @@ try {
         { timeout: 5000 },
     );
     check('status reports the opened file', true);
+    check(
+        'header shows the opened file name',
+        (await page.locator('#workbook-name').textContent()) === 'import-fixture.xlsx',
+        (await page.locator('#workbook-name').textContent()) ?? '',
+    );
     check('A1 = 2 after import', (await inspect('A1'))?.rawValue === 2);
     check('A2 = 3 after import', (await inspect('A2'))?.rawValue === 3);
     // The formula engine recalculates after the workbook opens; give it a moment.
@@ -174,6 +179,11 @@ try {
         { timeout: 15000 },
     );
     check('import survives a reload (A1 still 2)', (await inspect('A1'))?.rawValue === 2);
+    check(
+        'header still shows the opened file name after reload',
+        (await page.locator('#workbook-name').textContent()) === 'import-fixture.xlsx',
+        (await page.locator('#workbook-name').textContent()) ?? '',
+    );
 
     check('no page errors or failed requests', errors.length === 0, errors.join('; '));
 } finally {

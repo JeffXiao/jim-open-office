@@ -28,7 +28,9 @@ integrity hash when installing dependencies.
   save on page hide).
 - One-click .xlsx export via SheetJS, with formulas preserved so Excel
   recalculates.
-- Open accepts .xlsx and .xls files up to 50 MiB.
+- Open accepts .xlsx and .xls files up to 50 MiB. The header shows the
+  opened file's name (with extension) instead of the framework name, and
+  keeps showing it after a reload; a blank workbook shows "Untitled".
 - Conditional formatting (single-color highlight rules) — see
   "Conditional formatting" below.
 - A minimal app shell: toolbar (Export .xlsx / Reset),
@@ -273,6 +275,28 @@ Each evaluation still waits for the sheet recalculation, ~10ms on a
 small workbook and ~30–50ms on a workbook with a long formula chain,
 so a 19-variable solve on a heavy workbook is on the order of ten
 seconds.
+
+### Saved Solver models
+
+The top of the Solver dialog has a "Saved model" menu and a "Save
+current as" row, for keeping several named setups with the workbook
+— one per problem, for example. Type a name (for example "Sharpe")
+and click Save to store the dialog's current parameters under it,
+including a constraint typed but not yet added; saving under a name
+that already exists overwrites it. Pick a name from the menu to load
+that setup into every dialog field. Delete removes the selected
+model. The menu resets to the placeholder each time the dialog opens
+— it is a way to load a setup, not a display of what is currently in
+the form. Saved models live in the browser's IndexedDB with the
+workbook (the same record as the snapshot and the last-used
+parameters) and are saved immediately when you click Save or Delete,
+not on the autosave delay. Limits: at most 50 saved models, and a
+name is at most 100 characters (the oldest model is dropped when a
+save would exceed 50). They do **not** travel in an exported .xlsx
+file — the export still writes `solver_*` names for the
+current/last-used parameters only — so a model saved here is
+available in this browser only, and is lost if the browser's stored
+data is cleared.
 
 ## How the Solver works
 

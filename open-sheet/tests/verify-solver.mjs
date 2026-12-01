@@ -45,7 +45,11 @@
  * starting one nobody can see, and a forced submit mid-run cannot
  * start a second run. The disabled Solve button must also look
  * disabled mid-run (grayed out, faded, not-allowed cursor) and look
- * enabled again once the run finishes.
+ * enabled again once the run finishes. Finally it checks the saved
+ * Solver models: saving with an empty name shows an error, saving the
+ * current parameters under a name lists it in the menu, picking it
+ * loads its parameters back into every field, deleting it removes it
+ * from the menu, and the list survives a reload.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -1198,6 +1202,147 @@ try {
     } finally {
         fs.rmSync(keep19FixturePath, { force: true });
     }
+
+    // ---- Saved Solver models: save, load, delete, persist. ----
+    // The dialog opens prefilled with the imported 19-var model; save it
+    // under the name from the request, then prove the menu loads it back.
+    await page.locator('[data-action="solver"]').click();
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    check(
+        'saved-model rows are present in the Solver dialog',
+        (await page.locator('#solver-saved-select').count()) === 1 &&
+            (await page.locator('#solver-save-name').count()) === 1 &&
+            (await page.locator('#solver-save').count()) === 1 &&
+            (await page.locator('#solver-delete-saved').count()) === 1,
+    );
+    check(
+        'Delete is disabled with no model selected',
+        await page.locator('#solver-delete-saved').isDisabled(),
+    );
+    // Saving with an empty name shows the error instead of saving.
+    await page.locator('#solver-save').click();
+    check(
+        'saving with an empty name shows an error',
+        (await page.locator('#solver-error').textContent()) ===
+            'Enter a name to save this Solver setup.',
+    );
+    // Save the current (imported 19-var) parameters as "Sharpe".
+    await page.locator('#solver-save-name').fill('Sharpe');
+    await page.locator('#solver-save').click();
+    await page.waitForFunction(
+        () =>
+            [...document.querySelectorAll('#solver-saved-select option')].some(
+                (option) => option.value === 'Sharpe',
+            ),
+        null,
+        { timeout: 5000 },
+    );
+    check(
+        'saved model "Sharpe" appears in the menu',
+        (await page.locator('#solver-saved-select option').allTextContents()).includes('Sharpe'),
+    );
+    check(
+        'just-saved model is selected in the menu',
+        (await page.locator('#solver-saved-select').inputValue()) === 'Sharpe',
+    );
+    check(
+        'Delete is enabled once a model is selected',
+        await page.locator('#solver-delete-saved').isEnabled(),
+    );
+    // Change the form and save a second model, with one extra constraint
+    // so the two models differ in every field the load check reads.
+    await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
+    await addConstraint('A1', '>=', '0');
+    await page.locator('#solver-save-name').fill('Second');
+    await page.locator('#solver-save').click();
+    await page.waitForFunction(
+        () =>
+            [...document.querySelectorAll('#solver-saved-select option')].some(
+                (option) => option.value === 'Second',
+            ),
+        null,
+        { timeout: 5000 },
+    );
+    check(
+        'second saved model appears in the menu',
+        (await page.locator('#solver-saved-select option').allTextContents()).includes('Second'),
+    );
+    // Pick "Sharpe": every field loads the saved values back.
+    await page.locator('#solver-saved-select').selectOption('Sharpe');
+    const loadedObjective = await page.locator('#solver-objective').inputValue();
+    const loadedChanging = await page.locator('#solver-changing').inputValue();
+    const loadedGoalMax = await page
+        .locator('input[name="solver-goal"][value="max"]')
+        .isChecked();
+    const loadedConstraints = (await page.locator('#solver-constraints').textContent()) ?? '';
+    check('selecting "Sharpe" loads its objective (BM60)', loadedObjective === 'BM60', loadedObjective);
+    check('selecting "Sharpe" loads its changing cells (BM31:BM49)', loadedChanging === 'BM31:BM49', loadedChanging);
+    check('selecting "Sharpe" loads its goal (Max)', loadedGoalMax);
+    check(
+        'selecting "Sharpe" loads its 3 constraints (not the 4 of "Second")',
+        (await page.locator('#solver-constraints li').count()) === 3 &&
+            loadedConstraints.includes('BM31:BM49 >= 0') &&
+            loadedConstraints.includes('BM50 <= 1') &&
+            loadedConstraints.includes('BM56 <= 0.2'),
+        loadedConstraints.trim(),
+    );
+    // Close and reopen: the menu still lists both models, reset to the placeholder.
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator('[data-action="solver"]').click();
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    const optionsAfterReopen = await page.locator('#solver-saved-select option').allTextContents();
+    check(
+        'both saved models still listed after reopen',
+        optionsAfterReopen.includes('Sharpe') && optionsAfterReopen.includes('Second'),
+        optionsAfterReopen.join(', '),
+    );
+    check(
+        'menu resets to the placeholder on reopen',
+        (await page.locator('#solver-saved-select').inputValue()) === '',
+    );
+    // Delete "Sharpe": it leaves the menu, "Second" stays.
+    await page.locator('#solver-saved-select').selectOption('Sharpe');
+    await page.locator('#solver-delete-saved').click();
+    await page.waitForFunction(
+        () =>
+            ![...document.querySelectorAll('#solver-saved-select option')].some(
+                (option) => option.value === 'Sharpe',
+            ),
+        null,
+        { timeout: 5000 },
+    );
+    const optionsAfterDelete = await page.locator('#solver-saved-select option').allTextContents();
+    check(
+        'deleted model is gone from the menu ("Second" stays)',
+        !optionsAfterDelete.includes('Sharpe') && optionsAfterDelete.includes('Second'),
+        optionsAfterDelete.join(', '),
+    );
+    check(
+        'Delete is disabled again after the deletion',
+        await page.locator('#solver-delete-saved').isDisabled(),
+    );
+    // Reload: the saved list persists (immediate save, not just autosave).
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForTimeout(1000);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent?.startsWith('Ready') === true,
+        null,
+        { timeout: 15000 },
+    );
+    await page.locator('[data-action="solver"]').click();
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    const optionsAfterReload = await page.locator('#solver-saved-select option').allTextContents();
+    check(
+        'saved models persist across a reload ("Second" listed, "Sharpe" gone)',
+        optionsAfterReload.includes('Second') && !optionsAfterReload.includes('Sharpe'),
+        optionsAfterReload.join(', '),
+    );
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
     check('no page errors or failed requests', errors.length === 0, errors.join('; '));
 } finally {

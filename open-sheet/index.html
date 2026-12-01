@@ -10,7 +10,7 @@
   </head>
   <body>
     <header class="app-header">
-      <h1>Open Sheet <span>Jim Open Office · Univer Sheets</span></h1>
+      <h1>Open Sheet <span>Jim Open Office · <span id="workbook-name">Untitled</span></span></h1>
       <div id="app-toolbar" role="toolbar" aria-label="Workbook actions" focusgroup="toolbar wrap">
         <div role="group" aria-label="File">
           <button type="button" data-action="open" aria-label="Open an Excel file (.xlsx)" title="Open an Excel file (.xlsx)">
@@ -77,6 +77,22 @@
       <h2 id="solver-title">Solver Parameters</h2>
       <p id="solver-error" class="hidden" role="alert"></p>
       <form id="solver-form">
+        <div class="solver-field">
+          <label for="solver-saved-select">Saved model:</label>
+          <div class="solver-saved-row">
+            <select id="solver-saved-select">
+              <option value="">— Choose a saved model —</option>
+            </select>
+            <button type="button" id="solver-delete-saved" disabled>Delete</button>
+          </div>
+        </div>
+        <div class="solver-field">
+          <label for="solver-save-name">Save current as:</label>
+          <div class="solver-saved-row">
+            <input id="solver-save-name" type="text" autocomplete="off" placeholder="e.g. Sharpe" />
+            <button type="button" id="solver-save">Save</button>
+          </div>
+        </div>
         <div class="solver-field">
           <label for="solver-objective">Set Objective:</label>
           <input id="solver-objective" type="text" autocomplete="off" placeholder="e.g. BM60" />

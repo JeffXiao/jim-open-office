@@ -15,6 +15,7 @@
 
 import type { SignedInUser } from './auth';
 import { CONFIG } from './config';
+import type { SavedSolver } from './solver/saved';
 
 export type ShellActions = {
     onExport: () => void;
@@ -38,6 +39,12 @@ export type ShellActions = {
     onSolverKeep: () => void;
     /** Restore Original Values was clicked after a solve finished. */
     onSolverRestore: () => void;
+    /** A saved Solver model was picked from the menu: load it into the dialog. */
+    onSavedSolverSelected: (name: string) => void;
+    /** Save was clicked with the name typed in the dialog (trimmed, may be empty). */
+    onSaveSolver: (name: string) => void;
+    /** Delete was clicked for the selected saved model. */
+    onDeleteSavedSolver: (name: string) => void;
     /** The Solver dialog closed without a button deciding the outcome. */
     onSolverDialogClosed: () => void;
 };
@@ -76,6 +83,12 @@ export type SolverResultView = {
 
 export type Shell = {
     setStatus: (message: string) => void;
+    /**
+     * Show the opened file's name in the header (replacing the old
+     * "Univer Sheets" label). The name is untrusted text from the file
+     * picker, so it goes through textContent, never innerHTML.
+     */
+    setWorkbookName: (name: string) => void;
     openResetDialog: () => void;
     /** Ask whether to replace the workbook with the picked file's contents. */
     openConfirmDialog: (fileName: string) => void;
@@ -91,6 +104,15 @@ export type Shell = {
     openSolverDialog: (prefill: SolverFormValues & { constraints: SolverConstraintInput[] }) => void;
     /** Read the dialog's current form values (for remembering them on close). */
     readSolverFormValues: () => SolverFormValues & { constraints: SolverConstraintInput[] };
+    /** Fill every dialog field from a saved model's parameters. */
+    fillSolverForm: (prefill: SolverFormValues & { constraints: SolverConstraintInput[] }) => void;
+    /**
+     * Rebuild the Saved model menu from the saved models, selecting the
+     * named one (null selects the placeholder). The menu is a loader,
+     * not a persistent indicator: it resets to the placeholder when the
+     * dialog opens.
+     */
+    refreshSavedSolvers: (models: SavedSolver[], selectedName: string | null) => void;
     /** Show a validation message in the Solver dialog (null clears it). */
     setSolverError: (message: string | null) => void;
     /** Show or hide the solving state (progress line, Cancel, disabled Solve). */
@@ -196,6 +218,7 @@ function wireSprite(spriteUrl: string): void {
 /** Build the shell: wire the toolbar, status line, and reset dialog. */
 export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const toolbar = document.querySelector<HTMLElement>('#app-toolbar');
+    const workbookName = document.querySelector<HTMLElement>('#workbook-name');
     const status = document.querySelector<HTMLElement>('#status');
     const dialog = document.querySelector<HTMLDialogElement>('#reset-dialog');
     const openDialog = document.querySelector<HTMLDialogElement>('#open-dialog');
@@ -214,6 +237,10 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const solverChanging = document.querySelector<HTMLInputElement>('#solver-changing');
     const solverNonNegative = document.querySelector<HTMLInputElement>('#solver-nonnegative');
     const solverMethod = document.querySelector<HTMLSelectElement>('#solver-method');
+    const solverSavedSelect = document.querySelector<HTMLSelectElement>('#solver-saved-select');
+    const solverDeleteSaved = document.querySelector<HTMLButtonElement>('#solver-delete-saved');
+    const solverSaveName = document.querySelector<HTMLInputElement>('#solver-save-name');
+    const solverSaveButton = document.querySelector<HTMLButtonElement>('#solver-save');
     const solverError = document.querySelector<HTMLElement>('#solver-error');
     const solverProgress = document.querySelector<HTMLElement>('#solver-progress');
     const solverConstraintsList = document.querySelector<HTMLElement>('#solver-constraints');
@@ -237,6 +264,7 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const solverRestoreButton = document.querySelector<HTMLButtonElement>('#solver-restore');
     if (
         toolbar === null ||
+        workbookName === null ||
         status === null ||
         dialog === null ||
         openDialog === null ||
@@ -255,6 +283,10 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         solverChanging === null ||
         solverNonNegative === null ||
         solverMethod === null ||
+        solverSavedSelect === null ||
+        solverDeleteSaved === null ||
+        solverSaveName === null ||
+        solverSaveButton === null ||
         solverError === null ||
         solverProgress === null ||
         solverConstraintsList === null ||
@@ -349,6 +381,56 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         };
     }
 
+    /** Fill every dialog field from a set of parameters (open prefill or a saved model). */
+    const fillSolverFormValues = (
+        prefill: SolverFormValues & { constraints: SolverConstraintInput[] },
+    ): void => {
+        solverObjective.value = prefill.objective;
+        solverChanging.value = prefill.changing;
+        solverTarget.value = prefill.targetValue;
+        solverNonNegative.checked = prefill.nonNegative;
+        solverMethod.value = prefill.method;
+        const goal = solverForm.querySelector<HTMLInputElement>(
+            `input[name="solver-goal"][value="${prefill.goal}"]`,
+        );
+        if (goal !== null) {
+            goal.checked = true;
+        }
+        solverConstraints = [...prefill.constraints];
+        selectedConstraint = null;
+        solverConstraintLeft.value = '';
+        solverConstraintRight.value = '';
+        syncSolverTarget();
+        renderSolverConstraints();
+    }
+
+    /** Delete is only available when a saved model is selected. */
+    const syncDeleteSavedButton = (): void => {
+        solverDeleteSaved.disabled = solverSavedSelect.value === '';
+    }
+
+    /**
+     * Rebuild the Saved model menu. Names are user text: they go in
+     * through textContent, never innerHTML, so a name can never inject
+     * markup. Selecting a name the list no longer holds (a model deleted
+     * elsewhere) falls back to the placeholder.
+     */
+    const refreshSavedSolversList = (models: SavedSolver[], selectedName: string | null): void => {
+        solverSavedSelect.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '— Choose a saved model —';
+        solverSavedSelect.append(placeholder);
+        for (const model of models) {
+            const option = document.createElement('option');
+            option.value = model.name;
+            option.textContent = model.name;
+            solverSavedSelect.append(option);
+        }
+        solverSavedSelect.value = selectedName ?? '';
+        syncDeleteSavedButton();
+    }
+
     /** Show or clear the inline validation message in the Solver dialog. */
     const setSolverErrorText = (message: string | null): void => {
         solverError.textContent = message ?? '';
@@ -416,6 +498,9 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
     // so Esc closes it and a click outside does not dismiss it. No light
     // dismiss fallback: an outside click must never close it mid-solve.
     fileInput.accept = CONFIG.OPEN_ACCEPT;
+    // The name cap bounds the input at the UI level too; the app still
+    // validates at its boundary (a maxlength can be bypassed).
+    solverSaveName.maxLength = CONFIG.SOLVER_MAX_SAVED_NAME_LENGTH;
 
     // One delegated click listener for the whole toolbar (see the skill:
     // event delegation, never a fresh listener per button).
@@ -539,6 +624,30 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         renderSolverConstraints();
     });
 
+    // Picking a saved model loads it into the dialog; picking the
+    // placeholder just leaves the form as it is.
+    solverSavedSelect.addEventListener('change', () => {
+        syncDeleteSavedButton();
+        const name = solverSavedSelect.value;
+        if (name !== '') {
+            setSolverErrorText(null);
+            actions.onSavedSolverSelected(name);
+        }
+    });
+
+    // Save stores the dialog's current parameters under the typed name.
+    // The button is type="button", so this never submits the form.
+    solverSaveButton.addEventListener('click', () => {
+        actions.onSaveSolver(solverSaveName.value.trim());
+    });
+
+    solverDeleteSaved.addEventListener('click', () => {
+        const name = solverSavedSelect.value;
+        if (name !== '') {
+            actions.onDeleteSavedSolver(name);
+        }
+    });
+
     solverCancelRunButton.addEventListener('click', () => {
         actions.onSolverCancelRun();
     });
@@ -566,6 +675,9 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
     return {
         setStatus(message: string): void {
             status.textContent = message;
+        },
+        setWorkbookName(name: string): void {
+            workbookName.textContent = name;
         },
         openResetDialog(): void {
             dialog.showModal();
@@ -619,28 +731,12 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
                 solverDialog.focus();
                 return;
             }
-            solverObjective.value = prefill.objective;
-            solverChanging.value = prefill.changing;
-            solverTarget.value = prefill.targetValue;
-            solverNonNegative.checked = prefill.nonNegative;
-            solverMethod.value = prefill.method;
-            const goal = solverForm.querySelector<HTMLInputElement>(
-                `input[name="solver-goal"][value="${prefill.goal}"]`,
-            );
-            if (goal !== null) {
-                goal.checked = true;
-            }
-            solverConstraints = [...prefill.constraints];
-            selectedConstraint = null;
-            solverConstraintLeft.value = '';
-            solverConstraintRight.value = '';
+            fillSolverFormValues(prefill);
             setSolverErrorText(null);
             setSolverSolvingState(false);
             solverProgress.textContent = '';
             solverProgress.classList.add('hidden');
             showSolverForm();
-            syncSolverTarget();
-            renderSolverConstraints();
             // Modeless (show, not showModal): the sheet stays clickable
             // and editable while the dialog is open, before solving and
             // on the results view.
@@ -668,6 +764,12 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
                 constraints.push(pending);
             }
             return { ...readSolverForm(), constraints };
+        },
+        fillSolverForm(prefill: SolverFormValues & { constraints: SolverConstraintInput[] }): void {
+            fillSolverFormValues(prefill);
+        },
+        refreshSavedSolvers(models: SavedSolver[], selectedName: string | null): void {
+            refreshSavedSolversList(models, selectedName);
         },
         setSolverError(message: string | null): void {
             setSolverErrorText(message);

@@ -18,7 +18,7 @@ import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditiona
 import type { IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
-import { deleteSnapshot, loadSnapshot, saveSnapshot } from './storage';
+import { deleteSnapshot, loadSnapshot, saveSavedSolvers, saveSnapshot } from './storage';
 import { exportSnapshotToXlsx } from './exporter';
 import { readXlsxFile } from './importer';
 import type { ImportedSolverParams } from './importer';
@@ -50,6 +50,8 @@ import type { SolverGoal } from './solver/results';
 import { SolverModel, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
 import type { SolverParams } from './solver/params';
+import { findSavedSolver, removeSavedSolver, upsertSavedSolver } from './solver/saved';
+import type { SavedSolver } from './solver/saved';
 
 /** One Solver run: the engine, the sheet it writes to, and what to restore. */
 type SolverRun = {
@@ -120,6 +122,15 @@ export class App {
     } | null = null;
     /** The Solver dialog's last-used parameters, for prefilling on reopen. */
     #solverLastParams: SolverParams | null = null;
+    /** The named Solver models saved with the workbook, oldest first. */
+    #savedSolvers: SavedSolver[] = [];
+    /**
+     * The name shown in the header: the opened file's name (with
+     * extension) when a file is open, otherwise the workbook's name
+     * ('Untitled' for a blank workbook). It travels with the workbook
+     * in IndexedDB so a reload keeps showing the same name.
+     */
+    #workbookFileName: string = CONFIG.WORKBOOK_NAME;
 
     /** Create Univer, load the saved workbook (or a blank one), wire the shell. */
     async start(spriteUrl: string): Promise<void> {
@@ -188,6 +199,15 @@ export class App {
             onSolverRestore: () => {
                 this.handleSolverRestore();
             },
+            onSavedSolverSelected: (name) => {
+                this.handleSavedSolverSelected(name);
+            },
+            onSaveSolver: (name) => {
+                void this.handleSaveSolver(name);
+            },
+            onDeleteSavedSolver: (name) => {
+                void this.handleDeleteSavedSolver(name);
+            },
             onSolverDialogClosed: () => {
                 this.handleSolverDialogClosed();
             },
@@ -215,6 +235,16 @@ export class App {
         if (saved?.solverParams != null) {
             this.#solverLastParams = saved.solverParams;
         }
+        // The saved models travel with the workbook the same way; a
+        // record saved before the field existed loads an empty list.
+        this.#savedSolvers = saved?.savedSolvers ?? [];
+        // The header shows the opened file's name: the stored name when
+        // there is one, else the snapshot's name (a record saved before
+        // the file-name field existed carries the file name without its
+        // extension there), else 'Untitled' for a blank workbook.
+        this.#workbookFileName =
+            saved?.fileName ?? saved?.snapshot.name ?? CONFIG.WORKBOOK_NAME;
+        this.#shell.setWorkbookName(this.#workbookFileName);
         this.openWorkbook(saved?.snapshot ?? buildBlankWorkbookSnapshot());
         this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
 
@@ -245,13 +275,18 @@ export class App {
         });
     }
 
-    /** Save the current workbook snapshot and its Solver parameters to IndexedDB. */
+    /** Save the current workbook snapshot, its Solver parameters and saved models, and the opened file's name to IndexedDB. */
     async saveWorkbook(): Promise<void> {
         if (this.#workbook === null) {
             return;
         }
         try {
-            await saveSnapshot(this.#workbook.save(), this.#solverLastParams);
+            await saveSnapshot(
+                this.#workbook.save(),
+                this.#solverLastParams,
+                this.#savedSolvers,
+                this.#workbookFileName,
+            );
             this.setStatus(CONFIG.STATUS_SAVED);
         } catch (error) {
             console.error('Failed to save the workbook.', error);
@@ -311,6 +346,10 @@ export class App {
         await deleteSnapshot().catch((error: unknown) => {
             console.error('Failed to delete the saved snapshot.', error);
         });
+        // The header goes back to 'Untitled' with the blank workbook;
+        // set it before replaceWorkbook so the save carries the name.
+        this.#workbookFileName = CONFIG.WORKBOOK_NAME;
+        this.#shell?.setWorkbookName(this.#workbookFileName);
         await this.replaceWorkbook(buildBlankWorkbookSnapshot(), CONFIG.STATUS_RESET);
     }
 
@@ -348,6 +387,10 @@ export class App {
         if (pending.solverParams !== null) {
             this.#solverLastParams = { ...pending.solverParams };
         }
+        // The header shows the opened file's name from here on; set it
+        // before replaceWorkbook so the save carries the name.
+        this.#workbookFileName = pending.fileName;
+        this.#shell?.setWorkbookName(this.#workbookFileName);
         await this.replaceWorkbook(pending.snapshot, `Opened ${pending.fileName}.`);
     }
 
@@ -431,6 +474,12 @@ export class App {
                 constraints: [],
             },
         );
+        // The Saved model menu is a loader, not a persistent indicator:
+        // it resets to the placeholder on every open, so a model picked
+        // last time does not look like the current form. (When the
+        // dialog is already open this just re-reads the list, which is
+        // unchanged — the selection reset is harmless there.)
+        this.#shell?.refreshSavedSolvers(this.#savedSolvers, null);
         // The dialog is modeless: it may have been closed and reopened
         // while a run is active — re-apply the solving state so Solve
         // stays disabled and Cancel stays visible for the whole run.
@@ -439,6 +488,66 @@ export class App {
             this.#shell?.setSolverSolving(true);
             this.#shell?.setSolverProgress(this.solverProgressMessage(run.engine.getState()));
         }
+    }
+
+    /** A saved model was picked from the menu: load it into the dialog. */
+    private handleSavedSolverSelected(name: string): void {
+        const found = findSavedSolver(this.#savedSolvers, name);
+        if (found === undefined) {
+            return;
+        }
+        this.#shell?.fillSolverForm({
+            ...found.params,
+            constraints: found.params.constraints.map((constraint) => ({ ...constraint })),
+        });
+    }
+
+    /** Save the dialog's current parameters under the typed name. */
+    private async handleSaveSolver(name: string): Promise<void> {
+        const trimmed = name.trim();
+        if (trimmed === '') {
+            this.#shell?.setSolverError('Enter a name to save this Solver setup.');
+            return;
+        }
+        if (trimmed.length > CONFIG.SOLVER_MAX_SAVED_NAME_LENGTH) {
+            this.#shell?.setSolverError(
+                `Solver names can be at most ${CONFIG.SOLVER_MAX_SAVED_NAME_LENGTH} characters.`,
+            );
+            return;
+        }
+        const current = this.#shell?.readSolverFormValues();
+        if (current === undefined) {
+            return;
+        }
+        // Saving overwrites an existing model of the same name
+        // (case-insensitive); the dialog's typed-but-unadded constraint
+        // is included, same as the dialog-close save.
+        this.#savedSolvers = upsertSavedSolver(this.#savedSolvers, trimmed, {
+            ...current,
+            constraints: [...current.constraints],
+        });
+        try {
+            await saveSavedSolvers(this.#savedSolvers);
+        } catch (error) {
+            console.error('Failed to save the Solver model.', error);
+            this.#shell?.setSolverError('Could not save this Solver setup — see the browser console.');
+            return;
+        }
+        this.#shell?.setSolverError(null);
+        this.#shell?.refreshSavedSolvers(this.#savedSolvers, trimmed);
+    }
+
+    /** Delete the selected saved model. */
+    private async handleDeleteSavedSolver(name: string): Promise<void> {
+        this.#savedSolvers = removeSavedSolver(this.#savedSolvers, name);
+        try {
+            await saveSavedSolvers(this.#savedSolvers);
+        } catch (error) {
+            console.error('Failed to delete the saved Solver model.', error);
+            this.#shell?.setSolverError('Could not delete this Solver setup — see the browser console.');
+            return;
+        }
+        this.#shell?.refreshSavedSolvers(this.#savedSolvers, null);
     }
 
     /** The progress line for a Solver run's current engine state. */

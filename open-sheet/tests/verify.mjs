@@ -99,6 +99,11 @@ async function main() {
                 a1Empty === undefined || a1Empty === null || a1Empty === '',
                 `A1: ${JSON.stringify(a1Empty)}`,
             );
+            check(
+                'header shows Untitled for a blank workbook',
+                (await page.locator('#workbook-name').textContent()) === 'Untitled',
+                (await page.locator('#workbook-name').textContent()) ?? '',
+            );
 
             // The Univer sheet UI is on screen (Univer renders the grid on canvas).
             const canvasCount = await page.locator('#univer-container canvas').count();

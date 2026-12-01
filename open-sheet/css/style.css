@@ -95,6 +95,17 @@
         margin-inline-start: var(--space-sm);
     }
 
+    /* The opened file's name in the header: a long name truncates with
+       an ellipsis instead of pushing the toolbar off the row. */
+    #workbook-name {
+        display: inline-block;
+        max-width: 22rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        vertical-align: bottom;
+    }
+
     #app-toolbar {
         display: flex;
         align-items: center;
@@ -278,6 +289,37 @@
     #solver-form .solver-field select:focus-visible,
     #solver-form .solver-constraint-edit input:focus-visible,
     #solver-form .solver-constraint-edit select:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+
+    /* Saved-model rows (top of the form): the select / name input takes
+       the row's width and the button sits beside it, matching the
+       constraint-edit row's look. The disabled Delete button is grayed
+       by the dialog-wide #solver-dialog button:disabled rule below. */
+    #solver-form .solver-saved-row {
+        display: flex;
+        gap: var(--space-sm);
+    }
+
+    #solver-form .solver-saved-row select,
+    #solver-form .solver-saved-row input[type='text'] {
+        flex: 1;
+        min-inline-size: 0;
+    }
+
+    #solver-form .solver-saved-row button {
+        min-block-size: var(--toolbar-button-size);
+        padding-inline: 0.75rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font: inherit;
+        cursor: pointer;
+    }
+
+    #solver-form .solver-saved-row button:focus-visible {
         outline: 2px solid var(--color-focus);
         outline-offset: 2px;
     }
