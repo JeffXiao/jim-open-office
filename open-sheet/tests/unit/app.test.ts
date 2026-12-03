@@ -8,7 +8,7 @@
  * the tests pin the shape the app actually checks.
  */
 import { describe, expect, it } from 'vitest';
-import { snapshotHasData } from '../../src/app';
+import { renameRibbonStartTab, snapshotHasData } from '../../src/app';
 import { buildBlankWorkbookSnapshot } from '../../src/blank-workbook';
 import { CONFIG } from '../../src/config';
 import type { IWorkbookData } from '@univerjs/core';
@@ -84,5 +84,69 @@ describe('snapshotHasData', () => {
             cellData: {},
         };
         expect(snapshotHasData(snapshot)).toBe(false);
+    });
+});
+
+describe('renameRibbonStartTab', () => {
+    /** A locale shaped like the real preset: keyed by package, ribbon under ui. */
+    function presetLike(): Record<string, any> {
+        return {
+            sheets: { title: 'Sheet1' },
+            ui: {
+                clearFormatting: 'Clear formatting',
+                ribbon: {
+                    start: 'Start',
+                    startDesc: 'Initiate the worksheet.',
+                    insert: 'Insert',
+                    formulas: 'Formulas',
+                    data: 'Data',
+                    view: 'View',
+                    groups: { font: 'Font', clipboard: 'Clipboard' },
+                },
+            },
+        };
+    }
+
+    it('renames the Start tab to Home', () => {
+        const renamed = renameRibbonStartTab(presetLike());
+        expect(renamed.ui.ribbon.start).toBe('Home');
+    });
+
+    it('keeps every other ribbon tab label and every other ui label', () => {
+        const renamed = renameRibbonStartTab(presetLike());
+        const ribbon = renamed.ui.ribbon as Record<string, unknown>;
+        expect(ribbon.insert).toBe('Insert');
+        expect(ribbon.formulas).toBe('Formulas');
+        expect(ribbon.data).toBe('Data');
+        expect(ribbon.view).toBe('View');
+        expect(ribbon.startDesc).toBe('Initiate the worksheet.');
+        expect(ribbon.groups).toEqual({ font: 'Font', clipboard: 'Clipboard' });
+        expect(renamed.ui.clearFormatting).toBe('Clear formatting');
+        expect(renamed.sheets).toEqual({ title: 'Sheet1' });
+    });
+
+    it('does not mutate the input locale, its ui, or its ribbon object', () => {
+        const locale = presetLike();
+        const renamed = renameRibbonStartTab(locale);
+        // The preset's own objects must be untouched — only the copies change.
+        expect(locale.ui.ribbon.start).toBe('Start');
+        expect(renamed).not.toBe(locale);
+        expect(renamed.ui).not.toBe(locale.ui);
+        expect(renamed.ui.ribbon).not.toBe(locale.ui.ribbon);
+    });
+
+    it('returns the locale unchanged when there is no ui object', () => {
+        const locale = { sheets: { title: 'Sheet1' } };
+        expect(renameRibbonStartTab(locale)).toBe(locale);
+    });
+
+    it('returns the locale unchanged when ui has no ribbon object', () => {
+        const locale = { ui: { clearFormatting: 'Clear formatting' } };
+        expect(renameRibbonStartTab(locale)).toBe(locale);
+    });
+
+    it('returns the locale unchanged when ribbon is not an object', () => {
+        const locale = { ui: { ribbon: 'Start' } };
+        expect(renameRibbonStartTab(locale)).toBe(locale);
     });
 });

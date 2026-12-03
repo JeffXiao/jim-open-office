@@ -94,6 +94,37 @@ export type AiOfficeDebugHandle = {
 };
 
 /**
+ * Rename the ribbon's first tab from "Start" to "Home". The label lives
+ * in the UI locale under ui.ribbon.start — the preset locale is keyed by
+ * package ({ design, sheets, ui, ... }), so the ribbon is NOT at the top
+ * level. mergeLocales is a SHALLOW merge, so passing { ui: { ribbon: {
+ * start: 'Home' } } } as an override would replace the whole `ui` object
+ * and wipe every other UI label — verified by running mergeLocales in
+ * Node. Instead, spread the merged locale's own `ui` and `ribbon` objects
+ * and change only `start`, which keeps every other tab label and never
+ * mutates the imported preset (the spreads make fresh objects; the
+ * preset's own ui/ribbon are untouched).
+ * Pure, so it has unit tests.
+ */
+export function renameRibbonStartTab(locale: Record<string, any>): Record<string, any> {
+    const ui = locale.ui;
+    if (ui === undefined || typeof ui !== 'object' || ui === null) {
+        return locale;
+    }
+    const ribbon = (ui as Record<string, any>).ribbon;
+    if (ribbon === undefined || typeof ribbon !== 'object' || ribbon === null) {
+        return locale;
+    }
+    return {
+        ...locale,
+        ui: {
+            ...(ui as Record<string, any>),
+            ribbon: { ...(ribbon as Record<string, any>), start: 'Home' },
+        },
+    };
+}
+
+/**
  * True when a workbook snapshot holds any cell value or formula — i.e.
  * replacing the workbook would lose work. A blank workbook has no
  * cellData at all, so this is false for it; a cell whose value is null
@@ -164,10 +195,12 @@ export class App {
         const { univer, univerAPI } = createUniver({
             locale: LocaleType.EN_US,
             locales: {
-                [LocaleType.EN_US]: mergeLocales(
-                    UniverPresetSheetsCoreEnUS,
-                    UniverSheetsConditionalFormattingEnUS,
-                    UniverSheetsConditionalFormattingUIEnUS,
+                [LocaleType.EN_US]: renameRibbonStartTab(
+                    mergeLocales(
+                        UniverPresetSheetsCoreEnUS,
+                        UniverSheetsConditionalFormattingEnUS,
+                        UniverSheetsConditionalFormattingUIEnUS,
+                    ),
                 ),
             },
             plugins: [
