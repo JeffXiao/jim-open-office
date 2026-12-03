@@ -4,6 +4,13 @@
  */
 
 export const CONFIG = Object.freeze({
+    /**
+     * The app's own version, shown in the footer (bottom right) as
+     * "v2.312". Bump it on each release so a screenshot or a bug report
+     * pins down exactly which build is running. It is separate from
+     * UNIVER_VERSION below, which is the Univer library's version.
+     */
+    APP_VERSION: '2.312',
     /** Univer packages are pinned to this exact version (see package.json). */
     UNIVER_VERSION: '1.5.2',
     /** DOM id of the element the Univer editor mounts into. */

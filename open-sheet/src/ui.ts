@@ -241,6 +241,11 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const toolbar = document.querySelector<HTMLElement>('#app-toolbar');
     const workbookName = document.querySelector<HTMLElement>('#workbook-name');
     const status = document.querySelector<HTMLElement>('#status');
+    const appVersion = document.querySelector<HTMLElement>('#app-version');
+    // The footer version (bottom right): one constant, set once at startup.
+    if (appVersion !== null) {
+        appVersion.textContent = `v${CONFIG.APP_VERSION}`;
+    }
     const dialog = document.querySelector<HTMLDialogElement>('#reset-dialog');
     const openDialog = document.querySelector<HTMLDialogElement>('#open-dialog');
     const openFileName = document.querySelector<HTMLElement>('#open-file-name');

@@ -93,6 +93,28 @@ async function main() {
                 Array.isArray(sheets) && sheets.length === 1 && sheets[0] === 'Sheet1',
                 `sheets: ${JSON.stringify(sheets)}`,
             );
+
+            // The footer shows the app version (bottom right).
+            const versionText = await page.locator('#app-version').textContent();
+            check(
+                'footer shows the app version',
+                versionText === 'v2.312',
+                `version: ${JSON.stringify(versionText)}`,
+            );
+
+            // The ribbon's first tab reads Home, not Start. The tabs are
+            // plain <button>s in the Univer container (same lookup the
+            // left-edge check below uses).
+            const ribbonTabLabels = await page.evaluate(() => {
+                return [...document.querySelectorAll('#univer-container button')]
+                    .map((el) => el.textContent?.trim() ?? '')
+                    .filter((text) => ['Home', 'Start', 'Insert', 'Formulas', 'Data', 'View'].includes(text));
+            });
+            check(
+                'first ribbon tab reads Home, not Start',
+                ribbonTabLabels.includes('Home') && !ribbonTabLabels.includes('Start'),
+                `ribbon tabs: ${JSON.stringify(ribbonTabLabels)}`,
+            );
             const a1Empty = await cellRawValue(page, 'A1');
             check(
                 'blank workbook has no content (A1 empty)',
@@ -138,7 +160,7 @@ async function main() {
                     return Math.round(el.getBoundingClientRect().x);
                 };
                 const startTab = [...document.querySelectorAll('#univer-container button')].find(
-                    (el) => el.textContent.trim() === 'Start',
+                    (el) => el.textContent.trim() === 'Home',
                 );
                 const undo = [...document.querySelectorAll('#univer-container button')].find((el) =>
                     (el.getAttribute('aria-label') ?? '').toLowerCase().includes('undo'),
@@ -160,7 +182,7 @@ async function main() {
                     && alignment.undoX !== null
                     && alignment.undoX < 50
                     && alignment.canvasX === 0,
-                `Start tab x=${alignment.startTabX}, undo x=${alignment.undoX}, canvas x=${alignment.canvasX}`,
+                `Home tab x=${alignment.startTabX}, undo x=${alignment.undoX}, canvas x=${alignment.canvasX}`,
             );
 
             // Optional sign-in: the button is there, nobody is signed in,

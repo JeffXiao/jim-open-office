@@ -181,11 +181,20 @@
     }
 
     .app-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-md);
         padding: var(--space-sm) var(--space-md);
         background: var(--color-surface);
         border-block-start: 1px solid var(--color-border);
         font-size: 0.85rem;
         color: var(--color-text-muted);
+    }
+
+    /* The version (bottom right): same quiet tone as the status text. */
+    .app-version {
+        flex-shrink: 0;
     }
 
     dialog {

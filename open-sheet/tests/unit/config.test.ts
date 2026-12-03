@@ -15,6 +15,11 @@ describe('CONFIG', () => {
         expect(CONFIG.UNIVER_VERSION).toBe('1.5.2');
     });
 
+    it('carries the app version shown in the footer, as a dotted number', () => {
+        // The footer shows it as "v" + this value; bump it on each release.
+        expect(CONFIG.APP_VERSION).toMatch(/^\d+\.\d+$/);
+    });
+
     it('names the Univer mount point', () => {
         expect(CONFIG.UNIVER_CONTAINER_ID).toBe('univer-container');
     });
