@@ -13,8 +13,15 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
 import { UniverSheetsConditionalFormattingPlugin } from '@univerjs/sheets-conditional-formatting';
 import UniverSheetsConditionalFormattingEnUS from '@univerjs/sheets-conditional-formatting/locale/en-US';
-import { UniverSheetsConditionalFormattingUIPlugin } from '@univerjs/sheets-conditional-formatting-ui';
+import {
+    AddDataBarConditionalRuleCommand,
+    AddIconSetConditionalRuleCommand,
+    SheetsConditionalFormattingUIMenuSchema,
+    UniverSheetsConditionalFormattingUIPlugin,
+} from '@univerjs/sheets-conditional-formatting-ui';
 import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditional-formatting-ui/locale/en-US';
+import { IMenuManagerService, RibbonInsertGroup } from '@univerjs/ui';
+import type { IMenuItem } from '@univerjs/ui';
 import type { ICellData, IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
@@ -125,6 +132,74 @@ export function renameRibbonStartTab(locale: Record<string, any>): Record<string
 }
 
 /**
+ * Remove the "Create Conditional Formatting" entry from the Data Bar and
+ * Icon Set quick menus in the Insert tab, so it appears only in the Data
+ * tab's Conditional Formatting menu. The CF UI plugin registers those
+ * two quick buttons under RibbonInsertGroup.CELL, and each button's
+ * dropdown ends with a "Create Conditional Formatting" entry (plus a
+ * "Clear Rules" entry) — the plugin's own design, but it reads as a
+ * duplicate. The buttons themselves stay: they are the Insert tab's
+ * only content in this build, so hiding them would hide the whole tab.
+ * The fix wraps each button's original menu-item factory (reached
+ * through the plugin's exported menu schema, so the plugin's own
+ * presets/params are reused, not re-implemented) and filters the
+ * returned menu item's `selections` to drop just the "Create" entry.
+ * The replacement is merged with replace:true, so it supersedes the
+ * plugin's registration; the Data tab menu is untouched.
+ * Called once at startup, after createUniver.
+ */
+export function removeCreateEntryFromQuickConditionalFormattingMenus(univer: Univer): void {
+    const menuManagerService = univer.__getInjector().get(IMenuManagerService);
+    // The exported schema is typed narrowly; treat it as a plain record
+    // keyed by ribbon position, then by command id.
+    const schema = SheetsConditionalFormattingUIMenuSchema as unknown as Record<
+        string,
+        Record<string, { order?: number; menuItemFactory?: (accessor: unknown) => IMenuItem } | undefined>
+    >;
+    const cellGroup = schema[RibbonInsertGroup.CELL];
+    const wrapFactory = (
+        factory: ((accessor: unknown) => IMenuItem) | undefined,
+    ): ((accessor: unknown) => IMenuItem) | undefined => {
+        if (typeof factory !== 'function') {
+            return undefined;
+        }
+        return (accessor: unknown) => {
+            const item = factory(accessor);
+            // The quick menus' selections are a plain array (not an
+            // observable), so filtering it here drops the entry from the
+            // dropdown. The "Create" entry is the one whose label is the
+            // createConditionalFormatting locale key.
+            if (Array.isArray((item as { selections?: unknown }).selections)) {
+                (item as { selections: unknown[] }).selections = (
+                    (item as { selections: unknown[] }).selections
+                ).filter(
+                    (selection) =>
+                        (selection as { label?: unknown }).label !==
+                        'sheets-conditional-formatting-ui.menu.createConditionalFormatting',
+                );
+            }
+            return item;
+        };
+    };
+    const overrideSchema: Record<string, Record<string, unknown>> = {
+        [RibbonInsertGroup.CELL]: {},
+    };
+    for (const command of [AddDataBarConditionalRuleCommand, AddIconSetConditionalRuleCommand]) {
+        const entry = cellGroup?.[command.id];
+        const factory = wrapFactory(entry?.menuItemFactory);
+        if (factory === undefined) {
+            continue;
+        }
+        overrideSchema[RibbonInsertGroup.CELL][command.id] = {
+            replace: true,
+            order: entry?.order,
+            menuItemFactory: factory,
+        };
+    }
+    menuManagerService.mergeMenu(overrideSchema);
+}
+
+/**
  * True when a workbook snapshot holds any cell value or formula — i.e.
  * replacing the workbook would lose work. A blank workbook has no
  * cellData at all, so this is false for it; a cell whose value is null
@@ -218,6 +293,18 @@ export class App {
         });
         this.#univer = univer;
         this.#univerAPI = univerAPI;
+
+        // Drop "Create Conditional Formatting" from the Data Bar and Icon
+        // Set quick menus in the Insert tab. The CF plugin puts those two
+        // quick buttons in the Insert tab's Cells group, and each button's
+        // dropdown ends with "Create Conditional Formatting" — so that
+        // entry showed up in the Insert tab as well as in the Data tab's
+        // own Conditional Formatting menu. The quick buttons stay (they
+        // are the Insert tab's only content in this build, so hiding them
+        // would hide the whole tab); only the duplicated "Create" entry
+        // is removed from their dropdowns, leaving the Data tab menu as
+        // the single place for it.
+        removeCreateEntryFromQuickConditionalFormattingMenus(univer);
 
         this.#shell = createShell(spriteUrl, {
             onExport: () => {

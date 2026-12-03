@@ -115,6 +115,62 @@ async function main() {
                 ribbonTabLabels.includes('Home') && !ribbonTabLabels.includes('Start'),
                 `ribbon tabs: ${JSON.stringify(ribbonTabLabels)}`,
             );
+
+            // The Insert tab still exists, and its Data Bar / Icon Set
+            // quick buttons are still there — but their dropdowns no
+            // longer end with "Create Conditional Formatting". The CF
+            // plugin puts those two quick buttons in the Insert tab's
+            // Cells group, and each dropdown ended with that entry, so it
+            // showed up in the Insert tab as well as in the Data tab's
+            // own menu. Only the duplicated entry is removed from the
+            // dropdowns; the Data tab menu stays the single place for it.
+            // (Hiding the two buttons instead would have emptied the
+            // Insert tab — they are its only content in this build — and
+            // the whole tab would have vanished.)
+            const insertTab = page.getByRole('tab', { name: 'Insert' });
+            check('Insert tab is present', (await insertTab.count()) === 1);
+            await insertTab.click();
+            await page.waitForTimeout(500);
+            // Open the Icon Set quick menu and confirm "Create Conditional
+            // Formatting" is gone from it (the Data Bar menu is built the
+            // same way). The quick buttons are icon-only, found by tooltip.
+            await page.locator('#univer-container [aria-label="Icon Set"]').first().click();
+            await page.waitForTimeout(500);
+            const quickMenuCreates = await page.evaluate(() => {
+                return [...document.querySelectorAll('body [role="menu"] *, body [class*="menu"] *')]
+                    .map((el) => el.textContent?.trim() ?? '')
+                    .filter((text) => text === 'Create Conditional Formatting');
+            });
+            check(
+                'Icon Set quick menu has no Create Conditional Formatting',
+                quickMenuCreates.length === 0,
+                `entries: ${quickMenuCreates.length}`,
+            );
+            await page.keyboard.press('Escape');
+
+            // The Data tab's Conditional Formatting menu still works and
+            // still offers "Create Conditional Formatting" (once, in that
+            // menu only). The menu button is an icon-only div with
+            // aria-label "Conditional Formatting".
+            await page.getByRole('tab', { name: 'Data' }).click();
+            await page.waitForTimeout(500);
+            await page.locator('#univer-container [aria-label="Conditional Formatting"]').first().click();
+            await page.waitForTimeout(500);
+            const cfMenuEntries = await page.evaluate(() => {
+                return [...document.querySelectorAll('body [role="menu"] *, body [class*="menu"] *')]
+                    .map((el) => el.textContent?.trim() ?? '')
+                    .filter((text) => text === 'Create Conditional Formatting');
+            });
+            check(
+                'Data tab CF menu still offers Create Conditional Formatting',
+                cfMenuEntries.length >= 1,
+                `entries: ${cfMenuEntries.length}`,
+            );
+            // Close the menu and return to the Home tab so later checks
+            // see the ribbon they expect.
+            await page.keyboard.press('Escape');
+            await page.getByRole('tab', { name: 'Home' }).click();
+            await page.waitForTimeout(500);
             const a1Empty = await cellRawValue(page, 'A1');
             check(
                 'blank workbook has no content (A1 empty)',
