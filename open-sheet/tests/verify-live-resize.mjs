@@ -183,6 +183,13 @@ try {
     // swallow ordinary pointer input. Clicking (300, 240) lands on C3
     // in this viewport (probed: y=220 is C2, y=240 is C3); typing
     // there and reading it back proves selection and editing work.
+    // This runs BEFORE the collapse test below: collapsing a column
+    // to width 0 and then undoing leaves Univer's pointer-to-cell
+    // mapping stale (a pre-existing Univer bug, also in stock Univer
+    // without the live layer — the skeleton is correct but the scene
+    // keeps the collapsed offsets, so clicks land one column off
+    // until the page is reloaded), so the click check cannot run
+    // after a collapse + Undo.
     await page.mouse.click(300, 240);
     await page.waitForTimeout(200);
     await page.keyboard.type('7');
@@ -213,6 +220,44 @@ try {
         widthAfterRowDrag === widthBeforeRowDrag,
         `before ${widthBeforeRowDrag}, after ${widthAfterRowDrag}`,
     );
+
+    // A moderate left drag must NOT collapse the column: dragging the
+    // A/B border left by 80px leaves a raw width of 8, which stops at
+    // the 12px floor instead of shrinking to a sliver. After release
+    // it stays at 12, and one Undo restores 88.
+    await page.mouse.move(BORDER_X, HEADER_Y);
+    await page.mouse.down();
+    await page.mouse.move(BORDER_X - 80, HEADER_Y, { steps: 8 });
+    await page.waitForTimeout(300);
+    const midFloor = await colWidth(0);
+    check('moderate left drag stops at the floor mid-drag', midFloor === 12, `got ${midFloor}`);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const afterFloor = await colWidth(0);
+    check('moderate left drag stays at the floor after release', afterFloor === 12, `got ${afterFloor}`);
+    await page.keyboard.press('Control+KeyZ');
+    await page.waitForTimeout(400);
+    const afterFloorUndo = await colWidth(0);
+    check('one Undo restores 88 after the floor drag', afterFloorUndo === 88, `got ${afterFloorUndo}`);
+
+    // But dragging the border to within a few px of the column's left
+    // edge DOES collapse it: left by 86px leaves a raw width of 2
+    // (inside the 4px snap), so the column hides. One Undo restores
+    // 88, so the collapse is a single undoable step.
+    await page.mouse.move(BORDER_X, HEADER_Y);
+    await page.mouse.down();
+    await page.mouse.move(BORDER_X - 86, HEADER_Y, { steps: 8 });
+    await page.waitForTimeout(300);
+    const midCollapse = await colWidth(0);
+    check('near-zero left drag collapses the column mid-drag', midCollapse === 0, `got ${midCollapse}`);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const afterCollapse = await colWidth(0);
+    check('near-zero left drag stays collapsed after release', afterCollapse === 0, `got ${afterCollapse}`);
+    await page.keyboard.press('Control+KeyZ');
+    await page.waitForTimeout(400);
+    const afterCollapseUndo = await colWidth(0);
+    check('one Undo restores 88 after the collapse', afterCollapseUndo === 88, `got ${afterCollapseUndo}`);
 
     check('no console/page/request errors', errors.length === 0, errors.join(' | '));
 } catch (error) {

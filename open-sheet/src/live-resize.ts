@@ -20,11 +20,27 @@
  *     with the full mouse delta. If the width were already at the final
  *     value that command would add the delta a second time (the column
  *     would end up twice as wide as the drag). To stop that, a
- *     beforeCommandExecuted listener resets the affected columns to
+ *     beforeCommandExecuted listener puts the affected columns back to
  *     their drag-start widths just before that command's handler reads
- *     them — so the command lands exactly on the dragged width and
- *     records exactly one undo entry (start -> final), the same entry
- *     it would have recorded without the live layer.
+ *     them — so the command lands on the raw dragged width and records
+ *     exactly one undo entry (start -> raw), the same entry it would
+ *     have recorded without the live layer. An onCommandExecuted
+ *     listener then corrects the width to the clamped live width
+ *     (floor / snap-to-zero) when the two differ, as a direct
+ *     mutation with no extra undo entry — so Undo still restores the
+ *     start width, and the sheet only ever renders the clamped width.
+ *
+ * The live width has a floor and a snap, so a column cannot collapse
+ * by accident: an ordinary drag stops at MIN_LIVE_COL_WIDTH (12px)
+ * instead of shrinking to a sliver, and the column only hides (0)
+ * when the border is dragged to within COLLAPSE_SNAP_PX (4px) of the
+ * column's left edge — the two columns only "flip" together when the
+ * dragging column is very close to the next one. The release
+ * correction above applies the same clamp, so the width cannot jump
+ * past the floor or the snap when the pointer is released. (Redo
+ * replays the raw width, not the clamped one, so after Undo + Redo a
+ * floored column can sit a few px off the clamped width — a minor
+ * imperfection accepted to keep Undo exact.)
  *
  * The live width is throttled to one mutation per animation frame, and
  * a drag only counts once the pointer moved at least MIN_DRAG_OFFSET
@@ -74,6 +90,25 @@ const MIN_DRAG_OFFSET = 2;
  */
 const MAX_LIVE_COL_WIDTH = 2000;
 
+/**
+ * Narrowest a column may become from an ordinary live drag. Without a
+ * floor, a normal drag to make a column a bit narrower can easily wipe
+ * it out (an 88px column is gone after an 88px drag), and two columns
+ * end up looking like one. The floor makes the column resist
+ * collapsing: it stops here instead of shrinking to a sliver.
+ */
+const MIN_LIVE_COL_WIDTH = 12;
+
+/**
+ * How close to zero (in scene units) the dragged width must get
+ * before the column actually collapses to hidden. The border has to be
+ * dragged to within this distance of the column's left edge — i.e. the
+ * dragging column is very close to the next column — before the two
+ * "flip" together. A drag that stops short of this snaps back to the
+ * floor above instead of hiding the column.
+ */
+const COLLAPSE_SNAP_PX = 4;
+
 /** A selection as the live layer reads it (column ranges only matter). */
 export type ResizeSelection = {
     rangeType: RANGE_TYPE;
@@ -82,13 +117,25 @@ export type ResizeSelection = {
 };
 
 /**
- * Clamp a live-dragged column width to the range Univer accepts.
- * Non-finite input (a bad pointer event) becomes 0 rather than
- * propagating a NaN into the column manager.
+ * Clamp a live-dragged column width to the range Univer accepts, with
+ * a floor that resists accidental collapse and a snap that hides the
+ * column only when it is deliberately dragged to (nearly) zero.
+ *
+ *   - Non-finite input (a bad pointer event) becomes 0 rather than
+ *     propagating a NaN into the column manager.
+ *   - A width at or below COLLAPSE_SNAP_PX means the border was
+ *     dragged to within a few pixels of the column's left edge, so the
+ *     column hides (0). This is the only way a drag collapses a
+ *     column — the "flip" into the next column.
+ *   - Any other width below the floor stops at MIN_LIVE_COL_WIDTH
+ *     instead of shrinking to a sliver: an ordinary drag cannot wipe
+ *     a column out, so two columns stop looking like one by accident.
+ *   - Above the floor the width is used as-is, capped at the max.
  */
 export function clampLiveColumnWidth(width: number): number {
     if (!Number.isFinite(width)) return 0;
-    return Math.max(0, Math.min(MAX_LIVE_COL_WIDTH, width));
+    if (width <= COLLAPSE_SNAP_PX) return 0;
+    return Math.max(MIN_LIVE_COL_WIDTH, Math.min(MAX_LIVE_COL_WIDTH, width));
 }
 
 /**
@@ -193,6 +240,20 @@ export class LiveColumnResize {
     readonly #container: HTMLElement;
     #disposed = false;
     #active: ActiveDrag | null = null;
+    /**
+     * The clamped width a just-finished drag should end at, waiting
+     * for Univer's release command to finish so the correction can be
+     * applied after it (see #onCommandExecuted). Null when no drag is
+     * awaiting correction.
+     */
+    #pendingCorrection: {
+        unitId: string;
+        subUnitId: string;
+        columns: number[];
+        rowCount: number;
+        clampedWidth: number;
+        rawWidth: number;
+    } | null = null;
     /** Latest target width waiting for the next animation frame, if any. */
     #pendingWidth: number | null = null;
     #rafId = 0;
@@ -215,6 +276,13 @@ export class LiveColumnResize {
             this.#onBeforeCommand(commandInfo);
         });
         this.#detach.push(() => beforeCommand.dispose());
+        // The correction that applies the floor / snap after the release
+        // command (see the header comment). It fires after the command's
+        // handler has run, so the width it writes is the final one.
+        const afterCommand = commandService.onCommandExecuted((commandInfo) => {
+            this.#onCommandExecuted(commandInfo);
+        });
+        this.#detach.push(() => afterCommand.dispose());
 
         // Pointer tracking lives on the DOM, not on a scene object, so a
         // workbook replacement (Reset / Open) cannot leave us subscribed
@@ -242,6 +310,7 @@ export class LiveColumnResize {
             this.#rafId = 0;
         }
         this.#active = null;
+        this.#pendingCorrection = null;
         this.#pendingWidth = null;
     }
 
@@ -422,13 +491,19 @@ export class LiveColumnResize {
      * Runs just before any command executes. When Univer's release
      * command fires for a live drag, put the resized columns back to
      * their drag-start widths first: the command then computes
-     * destWidth = startWidth + delta (the dragged width, exactly) and
-     * records one undo entry, start -> final. Without this the command
+     * destWidth = startWidth + delta (the raw dragged width) and
+     * records one undo entry, start -> raw. Without this the command
      * would read the already-live width and add the delta a second
-     * time. The two width writes happen synchronously inside the same
-     * task, so the sheet only ever renders the final width.
+     * time. The clamped live width is remembered in #pendingCorrection
+     * so #onCommandExecuted can correct the width to it after the
+     * command, when the two differ. The two width writes happen
+     * synchronously inside the same task, so the sheet only ever
+     * renders the final width.
      */
-    #onBeforeCommand(commandInfo: { id: string }): void {
+    #onBeforeCommand(commandInfo: {
+        id: string;
+        params?: { anchorCol?: number; deltaX?: number };
+    }): void {
         if (this.#disposed || this.#active == null) return;
         if (commandInfo.id !== DeltaColumnWidthCommand.id) return;
         const active = this.#active;
@@ -441,6 +516,36 @@ export class LiveColumnResize {
             startColumn: column,
             endColumn: column,
         }));
+        // The command's own delta (scene units, same units the live
+        // width was computed from) and anchor column. Fall back to the
+        // drag's own bookkeeping when a param is missing, so a
+        // malformed command still resets to the start width.
+        const params = commandInfo.params ?? {};
+        const deltaX =
+            typeof params.deltaX === 'number' && Number.isFinite(params.deltaX)
+                ? params.deltaX
+                : active.lastMouseSceneX - active.startBorderSceneX;
+        const anchorCol =
+            typeof params.anchorCol === 'number'
+                ? params.anchorCol
+                : active.columns[0];
+        const startWidth =
+            active.startWidths.get(anchorCol) ??
+            active.startWidths.get(active.columns[0]) ??
+            0;
+        // The raw width the command is about to set, and the clamped
+        // width the user actually saw during the drag. Remember both
+        // so the after-command correction can apply the clamp.
+        const rawWidth = startWidth + deltaX;
+        const clampedWidth = clampLiveColumnWidth(rawWidth);
+        this.#pendingCorrection = {
+            unitId: active.unitId,
+            subUnitId: active.subUnitId,
+            columns: active.columns,
+            rowCount: active.rowCount,
+            clampedWidth,
+            rawWidth,
+        };
         // One mutation per column would also work; a single mutation
         // with a per-column width map restores them all at once.
         const colWidth: Record<number, number> = {};
@@ -451,6 +556,41 @@ export class LiveColumnResize {
             unitId: active.unitId,
             subUnitId: active.subUnitId,
             colWidth,
+            ranges,
+        });
+    }
+
+    /**
+     * Runs just after any command executes. When Univer's release
+     * command for a live drag has finished, correct the width to the
+     * clamped live width when it differs from the raw width the
+     * command set. This is a direct mutation, so it writes no extra
+     * undo entry — the single entry the command recorded (start ->
+     * raw) stays the only one, and Undo restores the start width.
+     * It runs synchronously after the command's handler (the command
+     * service awaits the handler first), inside the same task, so the
+     * sheet never renders the unclamped width.
+     */
+    #onCommandExecuted(commandInfo: { id: string }): void {
+        if (this.#disposed || this.#pendingCorrection == null) return;
+        if (commandInfo.id !== DeltaColumnWidthCommand.id) return;
+        const correction = this.#pendingCorrection;
+        this.#pendingCorrection = null;
+        // Nothing to correct when the drag was not clamped: the
+        // command already landed on the width the user saw.
+        if (correction.clampedWidth === correction.rawWidth) return;
+        const injector = this.#univer.__getInjector();
+        const commandService = injector.get(ICommandService);
+        const ranges = correction.columns.map((column) => ({
+            startRow: 0,
+            endRow: Math.max(0, correction.rowCount - 1),
+            startColumn: column,
+            endColumn: column,
+        }));
+        commandService.syncExecuteCommand(SetWorksheetColWidthMutation.id, {
+            unitId: correction.unitId,
+            subUnitId: correction.subUnitId,
+            colWidth: correction.clampedWidth,
             ranges,
         });
     }
