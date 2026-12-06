@@ -719,6 +719,10 @@ export class App {
         }
         this.#shell?.setSolverError(null);
         this.#shell?.refreshSavedSolvers(this.#savedSolvers, trimmed);
+        // Success: the Save button goes disabled until the form changes
+        // again. (Failures above return before this, so a failed save
+        // leaves Save enabled for a retry.)
+        this.#shell?.markSolverSaved();
     }
 
     /** Delete the selected saved model. */
@@ -1048,6 +1052,10 @@ export class App {
             iterations: state.iterations,
             evaluations: state.evaluations,
             alreadyOptimal,
+            // Only a converged (or iteration-limited) run produced
+            // values worth keeping; infeasible, unbounded, and
+            // cancelled runs already restored the originals.
+            keepable: state.status === 'optimal' || state.status === 'max-iterations',
         });
         if (state.status === 'infeasible') {
             this.setStatus(CONFIG.STATUS_SOLVER_INFEASIBLE);

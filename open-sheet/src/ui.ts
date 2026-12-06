@@ -74,7 +74,7 @@ export type SolverConstraintInput = {
     right: string;
 };
 
-/** The finished-solve view shown in the Solver dialog. */
+/** The finished-solve outcome shown in the Solver dialog (no popup: it lands in the dialog's status line, and the Solve button becomes Keep Solution when there is a solution to keep). */
 export type SolverResultView = {
     status: string;
     message: string;
@@ -84,7 +84,39 @@ export type SolverResultView = {
     evaluations: number;
     /** The objective barely improved: the start was already (near-)optimal. */
     alreadyOptimal: boolean;
+    /** The solve produced values worth keeping (optimal, or stopped at the iteration limit). Infeasible, unbounded, and cancelled runs restore the originals, so there is nothing to keep. */
+    keepable: boolean;
 };
+
+/**
+ * Everything Save stores: the form values, the constraints, and the name
+ * typed in the Save row. The name is part of the snapshot because saving
+ * the same parameters under a different name is a different save.
+ */
+export type SolverSaveSnapshot = SolverFormValues & {
+    constraints: SolverConstraintInput[];
+    saveName: string;
+};
+
+/** Two Solver snapshots hold the same setup (deep on the constraint list). */
+export function solverSaveSnapshotsEqual(a: SolverSaveSnapshot, b: SolverSaveSnapshot): boolean {
+    return (
+        a.objective === b.objective &&
+        a.goal === b.goal &&
+        a.targetValue === b.targetValue &&
+        a.changing === b.changing &&
+        a.nonNegative === b.nonNegative &&
+        a.method === b.method &&
+        a.saveName === b.saveName &&
+        a.constraints.length === b.constraints.length &&
+        a.constraints.every(
+            (constraint, index) =>
+                constraint.left === b.constraints[index].left &&
+                constraint.operator === b.constraints[index].operator &&
+                constraint.right === b.constraints[index].right,
+        )
+    );
+}
 
 export type Shell = {
     setStatus: (message: string) => void;
@@ -124,8 +156,18 @@ export type Shell = {
     setSolverSolving: (solving: boolean) => void;
     /** Show the current solving progress (null hides the line). */
     setSolverProgress: (message: string | null) => void;
-    /** Replace the Solver form with the finished-solve results view. */
+    /**
+     * Show the finished-solve outcome in the dialog's status line (no
+     * popup): when the solve produced a solution to keep, the Solve
+     * button becomes Keep Solution and Restore Original Values appears.
+     */
     showSolverResults: (result: SolverResultView) => void;
+    /**
+     * The app saved the Solver setup successfully: the Save button goes
+     * disabled until the form changes again. The UI captured what was
+     * saved at click time, so this just promotes that snapshot.
+     */
+    markSolverSaved: () => void;
     /** Close the Solver dialog if it is open. */
     closeSolverDialog: () => void;
 };
@@ -283,10 +325,6 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const solverSolveButton = document.querySelector<HTMLButtonElement>('#solver-solve');
     const solverCancelRunButton = document.querySelector<HTMLButtonElement>('#solver-cancel-run');
     const solverCloseButton = document.querySelector<HTMLButtonElement>('#solver-close');
-    const solverResults = document.querySelector<HTMLElement>('#solver-results');
-    const solverResultsList = document.querySelector<HTMLElement>('#solver-results-list');
-    const solverOptimalNote = document.querySelector<HTMLElement>('#solver-optimal-note');
-    const solverKeepButton = document.querySelector<HTMLButtonElement>('#solver-keep');
     const solverRestoreButton = document.querySelector<HTMLButtonElement>('#solver-restore');
     if (
         toolbar === null ||
@@ -325,10 +363,6 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         solverSolveButton === null ||
         solverCancelRunButton === null ||
         solverCloseButton === null ||
-        solverResults === null ||
-        solverResultsList === null ||
-        solverOptimalNote === null ||
-        solverKeepButton === null ||
         solverRestoreButton === null
     ) {
         throw new Error('App shell markup is missing (toolbar, status, dialog, or account area).');
@@ -342,6 +376,80 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     // the shell); the app reads the finished list when Solve is clicked.
     let solverConstraints: SolverConstraintInput[] = [];
     let selectedConstraint: number | null = null;
+
+    // Whether a solve finished with a solution to keep: the Solve button
+    // reads "Keep Solution" and Restore Original Values is shown. Any
+    // edit to the parameters, or a new run, clears it — the kept
+    // solution belongs to the parameters that produced it.
+    let solverSolved = false;
+
+    // The Save button's baseline: the setup as of the last successful
+    // Save in this dialog session (null = nothing saved yet, so Save
+    // starts enabled). Save goes disabled while the form still matches
+    // the baseline, and re-enables on any change.
+    let savedSnapshot: SolverSaveSnapshot | null = null;
+    // Captured at Save click: if the app reports success, this becomes
+    // the baseline. Capturing at click (not at success) matters — the
+    // user could edit between the click and the async save, and the
+    // baseline must be what was actually saved, not the edited form.
+    let pendingSaveSnapshot: SolverSaveSnapshot | null = null;
+
+    /**
+     * The constraint list as the app will save it: the added rows, plus
+     * a constraint typed into the edit row but not yet added — that is
+     * still something the user entered, so it must survive a close or a
+     * save. But the edit row also keeps the last added (or selected)
+     * constraint after Add/Change, so only keep it when it is not
+     * already in the list — otherwise every close would duplicate that
+     * entry, and the duplicate would leak into the next problem's
+     * constraints.
+     */
+    const collectSolverConstraints = (): SolverConstraintInput[] => {
+        const constraints = [...solverConstraints];
+        const pending = readConstraintEdit();
+        if (
+            pending !== null &&
+            !constraints.some(
+                (constraint) =>
+                    constraint.left === pending.left &&
+                    constraint.operator === pending.operator &&
+                    constraint.right === pending.right,
+            )
+        ) {
+            constraints.push(pending);
+        }
+        return constraints;
+    };
+
+    /** Everything Save stores, as the form stands right now. */
+    const snapshotSolverState = (): SolverSaveSnapshot => ({
+        ...readSolverForm(),
+        constraints: collectSolverConstraints(),
+        saveName: solverSaveName.value.trim(),
+    });
+
+    /** Save is disabled only once a save has landed and nothing has changed since it. Before the first save of the session there is no baseline to match, so Save stays enabled (the user may open the dialog just to save the prefilled parameters). */
+    const syncSaveButton = (): void => {
+        solverSaveButton.disabled =
+            savedSnapshot !== null && solverSaveSnapshotsEqual(snapshotSolverState(), savedSnapshot);
+    };
+
+    /** Turn the Solve button into Keep Solution (or back) and show or hide Restore. */
+    const setSolverSolvedState = (solved: boolean): void => {
+        solverSolved = solved;
+        solverSolveButton.textContent = solved ? 'Keep Solution' : 'Solve';
+        solverRestoreButton.classList.toggle('hidden', !solved);
+    };
+
+    /**
+     * Any edit to the Solver parameters ends the solved state (the kept
+     * solution belongs to the old parameters) and re-checks Save: a
+     * change after a save re-enables it.
+     */
+    const onSolverFormChanged = (): void => {
+        setSolverSolvedState(false);
+        syncSaveButton();
+    };
 
     /** Render the constraint list from the shell's list state. */
     const renderSolverConstraints = (): void => {
@@ -428,6 +536,9 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         solverConstraintRight.value = '';
         syncSolverTarget();
         renderSolverConstraints();
+        // A fill is a change to the parameters (a loaded model, a fresh
+        // prefill): the solved state ends and Save re-checks itself.
+        onSolverFormChanged();
     }
 
     /** Delete is only available when a saved model is selected. */
@@ -465,6 +576,11 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
 
     /** Show or hide the solving state on the dialog's buttons and inputs. */
     const setSolverSolvingState = (solving: boolean): void => {
+        // A new run starts from the current parameters: the previous
+        // solution (if any) no longer belongs to them.
+        if (solving) {
+            setSolverSolvedState(false);
+        }
         solverSolveButton.disabled = solving;
         solverAddConstraint.disabled = solving;
         solverChangeConstraint.disabled = solving;
@@ -477,42 +593,36 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         solverCancelRunButton.classList.toggle('hidden', !solving);
     }
 
-/** Results-view note shown when the start was already (near-)optimal. */
-const SOLVER_ALREADY_OPTIMAL_NOTE =
-    'Your current values are already (near-)optimal — the solution is essentially your starting values.';
+    /** Note shown when the start was already (near-)optimal. */
+    const SOLVER_ALREADY_OPTIMAL_NOTE =
+        'Your current values are already (near-)optimal — the solution is essentially your starting values.';
 
-    /** Swap the dialog between its parameter form and its results view. */
-    const showSolverForm = (): void => {
-        solverForm.classList.remove('hidden');
-        solverResults.classList.add('hidden');
-        solverOptimalNote.textContent = '';
-        solverOptimalNote.classList.add('hidden');
-    }
-
-    const showSolverResultsView = (result: SolverResultView): void => {
-        solverForm.classList.add('hidden');
-        solverResultsList.replaceChildren();
-        const rows: [string, string][] = [
-            ['Status', result.status],
-            ['Objective before', result.objectiveBefore],
-            ['Objective after', result.objectiveAfter],
-            ['Iterations', String(result.iterations)],
-            ['Evaluations', String(result.evaluations)],
+    /**
+     * Show the finished-solve outcome in the dialog's status line — no
+     * popup, no view swap; the form stays put. When the solve produced
+     * a solution to keep, the Solve button becomes Keep Solution and
+     * Restore Original Values appears; otherwise the button stays
+     * Solve (the originals were already restored) and only the message
+     * shows. The line is textContent, never innerHTML: the status and
+     * message are app strings, but the rule costs nothing.
+     */
+    const showSolverOutcome = (result: SolverResultView): void => {
+        const parts = [
+            `${result.status} — objective ${result.objectiveAfter} (was ${result.objectiveBefore}).`,
+            `Iterations: ${result.iterations}, Evaluations: ${result.evaluations}.`,
         ];
         if (result.message !== '') {
-            rows.push(['Note', result.message]);
+            parts.push(result.message);
         }
-        for (const [term, value] of rows) {
-            const dt = document.createElement('dt');
-            dt.textContent = term;
-            const dd = document.createElement('dd');
-            dd.textContent = value;
-            solverResultsList.append(dt, dd);
+        if (result.alreadyOptimal) {
+            parts.push(SOLVER_ALREADY_OPTIMAL_NOTE);
         }
-        solverOptimalNote.textContent = result.alreadyOptimal ? SOLVER_ALREADY_OPTIMAL_NOTE : '';
-        solverOptimalNote.classList.toggle('hidden', !result.alreadyOptimal);
-        solverResults.classList.remove('hidden');
-        solverKeepButton.focus();
+        solverProgress.textContent = parts.join(' ');
+        solverProgress.classList.remove('hidden');
+        setSolverSolvedState(result.keepable);
+        if (result.keepable) {
+            solverSolveButton.focus();
+        }
     }
 
     wireSprite(spriteUrl);
@@ -582,19 +692,32 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         actions.onOpenDecision(decision);
     });
 
-    // The Solver form submits on Solve; the app validates and runs the solve.
+    // The Solver form submits on Solve — or on Keep Solution, once a
+    // solve has finished and the button has changed its label: the
+    // submit then keeps the solution instead of starting a new run.
     solverForm.addEventListener('submit', (event) => {
         event.preventDefault();
         setSolverErrorText(null);
+        if (solverSolved) {
+            actions.onSolverKeep();
+            return;
+        }
         actions.onSolverSolve(readSolverForm(), [...solverConstraints]);
     });
 
-    // The target value only applies to the Value Of goal.
+    // Any edit to the Solver parameters ends the solved state and
+    // re-checks Save. `input` catches keystrokes in the text fields
+    // (objective, target, changing, save name, constraint edit row);
+    // `change` catches the radios, the checkbox, and the selects.
+    solverForm.addEventListener('input', () => {
+        onSolverFormChanged();
+    });
     solverForm.addEventListener('change', (event) => {
         const input = event.target as HTMLElement;
         if (input instanceof HTMLInputElement && input.name === 'solver-goal') {
             syncSolverTarget();
         }
+        onSolverFormChanged();
     });
 
     // One delegated listener for the constraint list: a row click selects it
@@ -612,6 +735,11 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         selectedConstraint = index;
         fillConstraintEdit(constraint);
         renderSolverConstraints();
+        // Selecting a row refills the edit row, which changes the
+        // pending constraint Save would store — re-check Save. The
+        // solve parameters themselves are untouched, so the solved
+        // state (Keep Solution) stays.
+        syncSaveButton();
     });
 
     solverAddConstraint.addEventListener('click', () => {
@@ -624,6 +752,7 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         selectedConstraint = solverConstraints.length - 1;
         setSolverErrorText(null);
         renderSolverConstraints();
+        onSolverFormChanged();
     });
 
     solverChangeConstraint.addEventListener('click', () => {
@@ -639,6 +768,7 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         solverConstraints[selectedConstraint] = constraint;
         setSolverErrorText(null);
         renderSolverConstraints();
+        onSolverFormChanged();
     });
 
     solverDeleteConstraint.addEventListener('click', () => {
@@ -652,6 +782,7 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         solverConstraintRight.value = '';
         setSolverErrorText(null);
         renderSolverConstraints();
+        onSolverFormChanged();
     });
 
     // Picking a saved model loads it into the dialog; picking the
@@ -667,7 +798,11 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
 
     // Save stores the dialog's current parameters under the typed name.
     // The button is type="button", so this never submits the form.
+    // Capture what is about to be saved first: if the app reports
+    // success, this snapshot becomes the baseline and Save goes
+    // disabled until the form changes again.
     solverSaveButton.addEventListener('click', () => {
+        pendingSaveSnapshot = snapshotSolverState();
         actions.onSaveSolver(solverSaveName.value.trim());
     });
 
@@ -684,10 +819,6 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
 
     solverCloseButton.addEventListener('click', () => {
         solverDialog.close();
-    });
-
-    solverKeepButton.addEventListener('click', () => {
-        actions.onSolverKeep();
     });
 
     solverRestoreButton.addEventListener('click', () => {
@@ -761,39 +892,25 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
                 solverDialog.focus();
                 return;
             }
+            // Fresh session: no solve has finished yet and nothing has
+            // been saved yet. Reset before filling: the fill re-checks
+            // Save, and it must see the fresh (null) baseline, not a
+            // stale one from the previous session.
+            setSolverSolvedState(false);
+            savedSnapshot = null;
+            pendingSaveSnapshot = null;
             fillSolverFormValues(prefill);
             setSolverErrorText(null);
             setSolverSolvingState(false);
             solverProgress.textContent = '';
             solverProgress.classList.add('hidden');
-            showSolverForm();
             // Modeless (show, not showModal): the sheet stays clickable
             // and editable while the dialog is open, before solving and
-            // on the results view.
+            // after a solve finishes.
             solverDialog.show();
         },
         readSolverFormValues(): SolverFormValues & { constraints: SolverConstraintInput[] } {
-            // A constraint typed into the edit row but not yet added is
-            // still something the user entered — keep it as a list entry
-            // so it survives the close too. But the edit row also keeps
-            // the last added (or selected) constraint after Add/Change,
-            // so only keep it when it is not already in the list —
-            // otherwise every close would duplicate that entry, and the
-            // duplicate would leak into the next problem's constraints.
-            const constraints = [...solverConstraints];
-            const pending = readConstraintEdit();
-            if (
-                pending !== null &&
-                !constraints.some(
-                    (constraint) =>
-                        constraint.left === pending.left &&
-                        constraint.operator === pending.operator &&
-                        constraint.right === pending.right,
-                )
-            ) {
-                constraints.push(pending);
-            }
-            return { ...readSolverForm(), constraints };
+            return { ...readSolverForm(), constraints: collectSolverConstraints() };
         },
         fillSolverForm(prefill: SolverFormValues & { constraints: SolverConstraintInput[] }): void {
             fillSolverFormValues(prefill);
@@ -813,9 +930,18 @@ const SOLVER_ALREADY_OPTIMAL_NOTE =
         },
         showSolverResults(result: SolverResultView): void {
             setSolverSolvingState(false);
-            solverProgress.textContent = '';
-            solverProgress.classList.add('hidden');
-            showSolverResultsView(result);
+            showSolverOutcome(result);
+        },
+        markSolverSaved(): void {
+            // Promote the snapshot captured at Save click: it is what
+            // was actually saved. (If no click preceded this — it
+            // cannot, the app only calls it after a successful save —
+            // the baseline is left alone.)
+            if (pendingSaveSnapshot !== null) {
+                savedSnapshot = pendingSaveSnapshot;
+                pendingSaveSnapshot = null;
+            }
+            syncSaveButton();
         },
         closeSolverDialog(): void {
             if (solverDialog.open) {

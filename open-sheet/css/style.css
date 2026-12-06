@@ -405,16 +405,14 @@
         margin-block-start: var(--space-sm);
     }
 
-    #solver-form .solver-actions,
-    #solver-results .solver-actions {
+    #solver-form .solver-actions {
         display: flex;
         justify-content: flex-end;
         gap: var(--space-sm);
         margin-block-start: var(--space-sm);
     }
 
-    #solver-form .solver-actions button,
-    #solver-results .solver-actions button {
+    #solver-form .solver-actions button {
         min-block-size: var(--toolbar-button-size);
         padding-inline: 0.75rem;
         border: 1px solid var(--color-border);
@@ -424,14 +422,14 @@
         cursor: pointer;
     }
 
-    #solver-form .solver-actions button:focus-visible,
-    #solver-results .solver-actions button:focus-visible {
+    #solver-form .solver-actions button:focus-visible {
         outline: 2px solid var(--color-focus);
         outline-offset: 2px;
     }
 
-    #solver-solve,
-    #solver-keep {
+    /* The Solve button wears the accent — and keeps it when it becomes
+       Keep Solution after a solve, since it is the same button. */
+    #solver-solve {
         background: var(--color-accent);
         border-color: var(--color-accent);
         color: var(--color-accent-text);
@@ -441,7 +439,8 @@
        accent rule above would otherwise paint a disabled Solve
        button exactly like an enabled one. This selector
        (#solver-dialog button:disabled) outranks it, so the gray
-       wins for every dialog button while a run is in progress. */
+       wins for every dialog button — a disabled Solve mid-run, and a
+       disabled Save when nothing has changed since the last save. */
     #solver-dialog button:disabled {
         background: var(--color-surface);
         border-color: var(--color-border);
@@ -458,33 +457,6 @@
     #solver-progress {
         color: var(--color-text-muted);
         font-size: 0.9rem;
-    }
-
-    #solver-optimal-note {
-        color: var(--color-text-muted);
-        font-size: 0.9rem;
-        margin-block: var(--space-sm) 0;
-    }
-
-    #solver-results h3 {
-        margin-block-start: var(--space-md);
-        font-size: 1rem;
-    }
-
-    #solver-results-list {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0.25rem 1rem;
-        margin-block-start: var(--space-sm);
-    }
-
-    #solver-results-list dt {
-        color: var(--color-text-muted);
-    }
-
-    #solver-results-list dd {
-        margin: 0;
-        font-variant-numeric: tabular-nums;
     }
 
     #solver-dialog .hidden {

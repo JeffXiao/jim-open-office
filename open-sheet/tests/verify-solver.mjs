@@ -19,37 +19,39 @@
  * sampled during the run and must never exceed their caps (1.0 and
  * 0.6). Also checks that
  * the dialog is modeless (the sheet is clickable and editable while it
- * is open, before solving and on the results view; its inputs are
- * enabled when it reopens after a solve), that Keep leaves the solution
- * in the cells, that Restore reverts to the originals, that Esc after a
- * solve keeps the solution, that Cancel restores the original values,
- * that the dialog reopens prefilled with the last-used parameters, that
- * closing the dialog without solving keeps the parameters (Esc and Close
- * button paths, including a constraint typed but not yet added), that
- * the parameters survive a save and reload (IndexedDB), that Export
- * writes them as hidden solver_* defined names and opening the exported
- * file prefills the dialog from them, that invalid input shows an
- * error, and that opening a file with a saved Solver model prefills the
- * dialog from it. The invalid-input check covers each startSolverSolve
- * validation branch in turn: empty objective, bad changing-cell ref,
- * objective inside the changing range, Value Of with no number, bad
- * constraint, formula cell in the changing range, text cell in the
- * changing range, and objective cell with no number. The 100-variable
- * and 100-constraint caps are NOT exercised here (too slow to set up
- * through the dialog); they rest on the config pin plus the rangeSize
- * unit tests. It also checks the
- * "already optimal" note: shown when a solve starts at the optimum,
- * hidden after a genuine improvement, and hidden again when the dialog
- * reopens for a new solve. And that Solve stays disabled for the whole
- * run: closing the dialog during setup abandons the run instead of
- * starting one nobody can see, and a forced submit mid-run cannot
- * start a second run. The disabled Solve button must also look
+ * is open, before solving and after a solve; its inputs are enabled
+ * when it reopens after a solve), that Keep Solution (the Solve button
+ * once a solve finishes — there is no results popup) leaves the
+ * solution in the cells, that Restore reverts to the originals, that
+ * Esc after a solve keeps the solution, that Cancel restores the
+ * original values, that the dialog reopens prefilled with the
+ * last-used parameters, that closing the dialog without solving keeps
+ * the parameters (Esc and Close button paths, including a constraint
+ * typed but not yet added), that the parameters survive a save and
+ * reload (IndexedDB), that Export writes them as hidden solver_*
+ * defined names and opening the exported file prefills the dialog
+ * from them, that invalid input shows an error, and that opening a
+ * file with a saved Solver model prefills the dialog from it. The
+ * invalid-input check covers each startSolverSolve validation branch
+ * in turn: empty objective, bad changing-cell ref, objective inside
+ * the changing range, Value Of with no number, bad constraint, formula
+ * cell in the changing range, text cell in the changing range, and
+ * objective cell with no number. The 100-variable and 100-constraint
+ * caps are NOT exercised here (too slow to set up through the dialog);
+ * they rest on the config pin plus the rangeSize unit tests. It also
+ * checks the "already optimal" note: shown when a solve starts at the
+ * optimum, hidden after a genuine improvement, and hidden again when
+ * the dialog reopens for a new solve. And that Solve stays disabled
+ * for the whole run: closing the dialog during setup abandons the run
+ * instead of starting one nobody can see, and a forced submit mid-run
+ * cannot start a second run. The disabled Solve button must also look
  * disabled mid-run (grayed out, faded, not-allowed cursor) and look
  * enabled again once the run finishes. Finally it checks the saved
  * Solver models: saving with an empty name shows an error, saving the
  * current parameters under a name lists it in the menu, picking it
  * loads its parameters back into every field, deleting it removes it
- * from the menu, and the list survives a reload.
+ * from the menu, and the list survives a reload — and that the Save
+ * button goes disabled after a save and re-enables on any change.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -146,7 +148,7 @@ try {
     const setCell = async (address, value) =>
         page.evaluate(([addr, val]) => window.__aiOffice.setCell(addr, val), [address, value]);
     const solverDialog = page.locator('#solver-dialog');
-    const resultsList = page.locator('#solver-results-list');
+    const solverProgress = page.locator('#solver-progress');
 
     /** Fill the dialog's objective / goal / changing inputs. */
     async function fillSolverForm({ objective, goal, changing }) {
@@ -163,31 +165,54 @@ try {
         await page.locator('#solver-add-constraint').click();
     }
 
-    /** Wait for the results view, then return its text. */
+    /**
+     * Wait for a solve to finish, then return the outcome line. There
+     * is no results popup: a finished solve with a solution to keep
+     * turns the Solve button into Keep Solution, and the outcome
+     * (status, objective before/after, iterations) lands in the
+     * dialog's status line in the same step, so the button text is
+     * the completion signal and the line is the result.
+     */
     async function waitForResults(timeout) {
-        await page.locator('#solver-results').waitFor({ state: 'visible', timeout });
-        return (await resultsList.textContent()) ?? '';
+        await page.waitForFunction(
+            () => document.querySelector('#solver-solve')?.textContent === 'Keep Solution',
+            null,
+            { timeout },
+        );
+        return (await solverProgress.textContent()) ?? '';
+    }
+
+    /** Click the Solve button once it reads "Keep Solution". */
+    async function clickKeepSolution() {
+        await page.waitForFunction(
+            () => document.querySelector('#solver-solve')?.textContent === 'Keep Solution',
+            null,
+            { timeout: 5000 },
+        );
+        await page.locator('#solver-solve').click();
     }
 
     /**
-     * Wait for the results view while sampling cells: the solver writes
+     * Wait for a solve to finish while sampling cells: the solver writes
      * every trial to the sheet, so the only way to prove a total never
      * exceeds its cap mid-solve is to watch it during the run, not
-     * just at the end. `sample` runs between visibility checks;
+     * just at the end. `sample` runs between completion checks;
      * `intervalMs` paces it (0 = as fast as the round trips allow).
      */
     async function waitForResultsSampling(timeout, intervalMs, sample) {
         const start = Date.now();
         while (Date.now() - start < timeout) {
-            if (await page.locator('#solver-results').isVisible()) {
-                return (await resultsList.textContent()) ?? '';
+            if (
+                (await page.locator('#solver-solve').textContent()) === 'Keep Solution'
+            ) {
+                return (await solverProgress.textContent()) ?? '';
             }
             await sample();
             if (intervalMs > 0) {
                 await page.waitForTimeout(intervalMs);
             }
         }
-        throw new Error('results view did not appear within timeout');
+        throw new Error('solve did not finish within timeout');
     }
 
     /**
@@ -266,18 +291,24 @@ try {
     check('problem 1: B1 = 0.5', typeof b1 === 'number' && Math.abs(b1 - 0.5) < 1e-3, `B1 = ${b1}`);
     check('problem 1 results show the objective before/after', results1.includes('0.5'));
 
-    // A genuine improvement (0 -> 0.5) shows no "already optimal" note.
+    // A genuine improvement (0 -> 0.5) shows no "already optimal" note
+    // in the outcome line.
     check(
         'no "already optimal" note after a genuine improvement',
-        (await page.locator('#solver-optimal-note').isHidden()) === true,
+        !results1.includes('already (near-)optimal'),
+        results1.slice(0, 120),
     );
 
-    // (b) Modeless: the results view is showing AND the sheet is still editable.
+    // (b) Modeless: the solve has finished (Solve reads Keep Solution)
+    // AND the sheet is still editable.
     await editCellByKeyboard(3, '99', 'D1', 99);
-    check('sheet editable while the results view is open (D1 = 99)', true);
-    check('results view still showing after editing the sheet', await page.locator('#solver-results').isVisible());
+    check('sheet editable after the solve finishes (D1 = 99)', true);
+    check(
+        'Solve still reads Keep Solution after editing the sheet',
+        (await page.locator('#solver-solve').textContent()) === 'Keep Solution',
+    );
 
-    await page.locator('#solver-keep').click();
+    await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
     const a1Kept = (await inspect('A1'))?.rawValue;
     const a2Kept = (await inspect('A2'))?.rawValue;
@@ -329,7 +360,7 @@ try {
 
     // ---- A solve that starts at the optimum shows the "already optimal" note. ----
     // A1 = A2 = 0.5 is already problem 1's optimum, so re-solving it
-    // barely improves the objective and the results view says so.
+    // barely improves the objective and the outcome line says so.
     await page.locator('[data-action="solver"]').click();
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-solve').click();
@@ -339,24 +370,19 @@ try {
         resultsOptimum.includes('Optimal'),
         resultsOptimum.slice(0, 120),
     );
-    const optimalNote = page.locator('#solver-optimal-note');
     check(
         '"already optimal" note shows when the start is already optimal',
-        (await optimalNote.isVisible()) === true,
+        resultsOptimum.includes('already (near-)optimal'),
+        resultsOptimum.slice(0, 200),
     );
-    check(
-        '"already optimal" note text',
-        ((await optimalNote.textContent()) ?? '').includes('already (near-)optimal'),
-        (await optimalNote.textContent()) ?? '',
-    );
-    await page.locator('#solver-keep').click();
+    await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
-    // Reopening for a new solve hides the note (the results view is gone).
+    // Reopening for a new solve clears the outcome line.
     await page.locator('[data-action="solver"]').click();
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
-        '"already optimal" note is hidden when the dialog reopens',
-        (await optimalNote.isHidden()) === true,
+        '"already optimal" note is gone when the dialog reopens',
+        (await solverProgress.isHidden()) === true,
     );
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -651,7 +677,7 @@ try {
     );
     check('problem 2 results show the objective before/after', results2.includes('1.2847'));
 
-    // Esc after a solve keeps the solution: dismissing the results view
+    // Esc after a solve keeps the solution: dismissing the dialog
     // is the same as Keep Solution, never a silent Restore.
     await page.keyboard.press('Escape');
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -771,7 +797,7 @@ try {
     }
     check('problem 3: all 19 weights = 1/19', weights3Ok, `worst deviation ${worstDev3.toFixed(5)}`);
     check('problem 3 results show the objective before/after', resultsProblem3.includes('1.2462'));
-    await page.locator('#solver-keep').click();
+    await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
     // ---- Problem 4: the total must never exceed its cap mid-solve. ----
@@ -854,7 +880,7 @@ try {
             Math.abs(c1Solved4 - 1) < 5e-3,
         `A1 = ${a1Solved4}, A2 = ${a2Solved4}, B1 = ${b1Solved4}, C1 = ${c1Solved4}`,
     );
-    await page.locator('#solver-keep').click();
+    await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
     // ---- Infeasible start: the solver must still end feasible. ----
@@ -889,7 +915,7 @@ try {
             Math.abs(c1Solved4b - 1) < 5e-3,
         `A1 = ${a1Solved4b}, A2 = ${a2Solved4b}, C1 = ${c1Solved4b}`,
     );
-    await page.locator('#solver-keep').click();
+    await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
     // ---- Restore Original Values reverts to the pre-solve values. ----
@@ -1179,7 +1205,7 @@ try {
             moved,
             `BM31 = ${atResults.weights[0]}, BM32 = ${atResults.weights[1]}`,
         );
-        await page.locator('#solver-keep').click();
+        await clickKeepSolution();
         await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
         const afterKeep19 = await readWeights();
         const kept =
@@ -1226,6 +1252,10 @@ try {
         (await page.locator('#solver-error').textContent()) ===
             'Enter a name to save this Solver setup.',
     );
+    check(
+        'Save stays enabled after a failed save (retry after typing a name)',
+        (await page.locator('#solver-save').isEnabled()) === true,
+    );
     // Save the current (imported 19-var) parameters as "Sharpe".
     await page.locator('#solver-save-name').fill('Sharpe');
     await page.locator('#solver-save').click();
@@ -1249,10 +1279,19 @@ try {
         'Delete is enabled once a model is selected',
         await page.locator('#solver-delete-saved').isEnabled(),
     );
+    // Nothing has changed since the save, so Save goes disabled (gray).
+    check(
+        'Save is disabled after a save with nothing changed',
+        (await page.locator('#solver-save').isDisabled()) === true,
+    );
     // Change the form and save a second model, with one extra constraint
     // so the two models differ in every field the load check reads.
     await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
     await addConstraint('A1', '>=', '0');
+    check(
+        'Save re-enables once the form changes after a save',
+        (await page.locator('#solver-save').isEnabled()) === true,
+    );
     await page.locator('#solver-save-name').fill('Second');
     await page.locator('#solver-save').click();
     await page.waitForFunction(
@@ -1266,6 +1305,10 @@ try {
     check(
         'second saved model appears in the menu',
         (await page.locator('#solver-saved-select option').allTextContents()).includes('Second'),
+    );
+    check(
+        'Save is disabled again after the second save',
+        (await page.locator('#solver-save').isDisabled()) === true,
     );
     // Pick "Sharpe": every field loads the saved values back.
     await page.locator('#solver-saved-select').selectOption('Sharpe');
@@ -1285,6 +1328,12 @@ try {
             loadedConstraints.includes('BM50 <= 1') &&
             loadedConstraints.includes('BM56 <= 0.2'),
         loadedConstraints.trim(),
+    );
+    // Loading "Sharpe" changed the form away from the "Second" save,
+    // so Save re-enables (the setup as shown is not what was saved).
+    check(
+        'Save re-enables after loading a different saved model',
+        (await page.locator('#solver-save').isEnabled()) === true,
     );
     // Close and reopen: the menu still lists both models, reset to the placeholder.
     await page.locator('#solver-close').click();

@@ -145,18 +145,13 @@
         <div class="solver-actions">
           <button type="button" id="solver-cancel-run" class="hidden">Cancel</button>
           <button type="button" id="solver-close">Close</button>
+          <!-- Shown only after a solve finishes with a solution to
+               keep: reverting is the only way back, since the solved
+               values are already in the sheet. -->
+          <button type="button" id="solver-restore" class="hidden">Restore Original Values</button>
           <button type="submit" id="solver-solve">Solve</button>
         </div>
       </form>
-      <div id="solver-results" class="hidden">
-        <h3>Results</h3>
-        <p id="solver-optimal-note" class="hidden"></p>
-        <dl id="solver-results-list"></dl>
-        <div class="solver-actions">
-          <button type="button" id="solver-restore">Restore Original Values</button>
-          <button type="button" id="solver-keep" autofocus>Keep Solution</button>
-        </div>
-      </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

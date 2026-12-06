@@ -1,14 +1,21 @@
 /**
- * Unit tests for the pure toolbar-action check in src/ui.ts.
+ * Unit tests for the pure helpers in src/ui.ts.
  *
- * isToolbarAction is the only pure function in the shell module: the rest
- * of ui.ts is DOM-bound (toolbar wiring, dialogs, focus handling) and is
- * covered by the Playwright main harness instead, so it has no unit tests.
- * Importing ui.ts here is safe — the module touches the DOM only inside
- * createShell(), never at import time.
+ * isToolbarAction, readUnsavedChangesChoice, and
+ * solverSaveSnapshotsEqual are the only pure functions in the shell
+ * module: the rest of ui.ts is DOM-bound (toolbar wiring, dialogs,
+ * focus handling) and is covered by the Playwright main harness
+ * instead, so it has no unit tests. Importing ui.ts here is safe —
+ * the module touches the DOM only inside createShell(), never at
+ * import time.
  */
 import { describe, expect, it } from 'vitest';
-import { isToolbarAction, readUnsavedChangesChoice } from '../../src/ui';
+import {
+    isToolbarAction,
+    readUnsavedChangesChoice,
+    solverSaveSnapshotsEqual,
+    type SolverSaveSnapshot,
+} from '../../src/ui';
 
 describe('isToolbarAction', () => {
     it('accepts every toolbar action the shell handles', () => {
@@ -55,5 +62,78 @@ describe('readUnsavedChangesChoice', () => {
         expect(readUnsavedChangesChoice('confirm')).toBe('cancel');
         expect(readUnsavedChangesChoice('reset')).toBe('cancel');
         expect(readUnsavedChangesChoice('SAVE')).toBe('cancel');
+    });
+});
+
+/** A saved Solver setup, used as the baseline for the equality checks. */
+function baseSnapshot(): SolverSaveSnapshot {
+    return {
+        objective: 'BM60',
+        goal: 'max',
+        targetValue: '',
+        changing: 'BM31:BM49',
+        nonNegative: true,
+        method: 'grg',
+        constraints: [
+            { left: 'BM31:BM49', operator: '>=', right: '0' },
+            { left: 'BM50', operator: '<=', right: '1' },
+        ],
+        saveName: 'Sharpe',
+    };
+}
+
+describe('solverSaveSnapshotsEqual', () => {
+    it('an identical snapshot is equal (Save stays disabled)', () => {
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), baseSnapshot())).toBe(true);
+    });
+
+    it('an empty constraint list equals another empty list', () => {
+        const a = baseSnapshot();
+        a.constraints = [];
+        const b = baseSnapshot();
+        b.constraints = [];
+        expect(solverSaveSnapshotsEqual(a, b)).toBe(true);
+    });
+
+    it.each([
+        ['objective', { objective: 'B1' }],
+        ['goal', { goal: 'min' as const }],
+        ['target value', { goal: 'value' as const, targetValue: '3.5' }],
+        ['changing cells', { changing: 'A1:A2' }],
+        ['non-negative flag', { nonNegative: false }],
+        ['method', { method: 'simplex' }],
+        // Saving the same parameters under a different name is a
+        // different save, so the name is part of the snapshot.
+        ['save name', { saveName: 'Second' }],
+    ])('a different %s makes the snapshots unequal (Save re-enables)', (_label, patch) => {
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), { ...baseSnapshot(), ...patch })).toBe(false);
+    });
+
+    it('a constraint added makes the snapshots unequal', () => {
+        const b = baseSnapshot();
+        b.constraints = [...b.constraints, { left: 'BM56', operator: '<=', right: '0.2' }];
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), b)).toBe(false);
+    });
+
+    it('a constraint removed makes the snapshots unequal', () => {
+        const b = baseSnapshot();
+        b.constraints = b.constraints.slice(0, 1);
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), b)).toBe(false);
+    });
+
+    it.each([
+        ['left side', { left: 'A1:A2', operator: '>=', right: '0' }],
+        ['operator', { left: 'BM31:BM49', operator: '<=', right: '0' }],
+        ['right side', { left: 'BM31:BM49', operator: '>=', right: '1' }],
+    ])('a changed constraint %s makes the snapshots unequal', (_label, changed) => {
+        const b = baseSnapshot();
+        b.constraints = [changed, b.constraints[1]];
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), b)).toBe(false);
+    });
+
+    it('the same constraints in a different order are unequal (order is part of the setup)', () => {
+        const b = baseSnapshot();
+        b.constraints = [b.constraints[1], b.constraints[0]];
+        expect(solverSaveSnapshotsEqual(baseSnapshot(), b)).toBe(false);
     });
 });
