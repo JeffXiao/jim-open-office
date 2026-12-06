@@ -49,6 +49,7 @@ import {
     registerConditionalFormattingColorEntries,
 } from './conditional-formatting';
 import type { ConditionalFormattingDebug } from './conditional-formatting';
+import { createLiveColumnResize } from './live-resize';
 import { createSolver } from './solver/engine';
 import type { Solver, SolverEvaluation } from './solver/engine';
 import { formatSolverNumber } from './solver/format';
@@ -90,6 +91,8 @@ export type AiOfficeDebugHandle = {
         color: string | null;
     } | null;
     listSheets: () => string[];
+    /** Width of a column in px (null when there is no sheet) — for the live-resize harness. */
+    getColumnWidth: (column: number) => number | null;
     getSignedInUser: () => SignedInUser | null;
     isSignInConfigured: () => boolean;
     /** Conditional formatting (see src/conditional-formatting.ts). */
@@ -409,6 +412,13 @@ export class App {
         this.#shell.setWorkbookName(this.#workbookFileName);
         this.openWorkbook(saved?.snapshot ?? buildBlankWorkbookSnapshot());
         this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
+
+        // Live column resize: dragging a border resizes the column
+        // smoothly (see src/live-resize.ts). It listens on the DOM and
+        // resolves the current scene on every move, so it survives a
+        // workbook replacement (Reset / Open) without re-attaching.
+        // The instance keeps itself alive through its own listeners.
+        createLiveColumnResize(univer, CONFIG.UNIVER_CONTAINER_ID);
 
         // The Conditional formatting entry lives inside the color
         // popups (fill-color and font-color — see
@@ -1208,6 +1218,13 @@ export class App {
             },
             listSheets: () =>
                 this.#workbook?.getSheets().map((sheet) => sheet.getSheetName()) ?? [],
+            getColumnWidth: (column: number) => {
+                const sheet = this.#workbook?.getSheetByName(CONFIG.SHEET_NAME);
+                if (sheet === null || sheet === undefined) {
+                    return null;
+                }
+                return sheet.getColumnWidth(column);
+            },
             getSignedInUser: () => this.#signedInUser,
             isSignInConfigured: () => isSignInConfigured(),
             // Conditional formatting: the workbook is replaced on Reset /
