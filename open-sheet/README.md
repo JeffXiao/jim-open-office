@@ -5,6 +5,8 @@ with a blank workbook — the user builds their own content. Part of the
 Jim Open Office suite (see the repo root README); no Docs, no agent layer,
 no paid Univer features, no server.
 
+Live site: https://jeffxiao.github.io/jim-open-office/open-sheet/
+
 ## Run it
 
 ```sh
