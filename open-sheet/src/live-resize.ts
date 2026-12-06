@@ -33,9 +33,9 @@
  * The live width has a floor and a snap, so a column cannot collapse
  * by accident: an ordinary drag stops at MIN_LIVE_COL_WIDTH (12px)
  * instead of shrinking to a sliver, and the column only hides (0)
- * when the border is dragged to within COLLAPSE_SNAP_PX (4px) of the
- * column's left edge — the two columns only "flip" together when the
- * dragging column is very close to the next one. The release
+ * when the border is dragged to or past the column's left edge
+ * (COLLAPSE_SNAP_PX = 0) — the two columns only "flip" together when
+ * the dragging column is essentially touching the next one. The release
  * correction above applies the same clamp, so the width cannot jump
  * past the floor or the snap when the pointer is released. (Redo
  * replays the raw width, not the clamped one, so after Undo + Redo a
@@ -101,13 +101,18 @@ const MIN_LIVE_COL_WIDTH = 12;
 
 /**
  * How close to zero (in scene units) the dragged width must get
- * before the column actually collapses to hidden. The border has to be
- * dragged to within this distance of the column's left edge — i.e. the
- * dragging column is very close to the next column — before the two
- * "flip" together. A drag that stops short of this snaps back to the
- * floor above instead of hiding the column.
+ * before the column actually collapses to hidden. Zero means the
+ * border has to be dragged to or past the column's left edge — i.e.
+ * the dragging column is essentially touching the next column — before
+ * the two "flip" together. A drag that stops short of the edge snaps
+ * back to the floor above instead of hiding the column. (An earlier
+ * 4px snap still let a column collapse too easily in a dense sheet
+ * with narrow columns: the 8px of drag from the 12px floor to the
+ * 4px snap was easy to blow through in one fast drag, as Jeff showed
+ * in a video of the Portfolio Optimization sheet where a ~40px
+ * column collapsed after pausing at the floor.)
  */
-const COLLAPSE_SNAP_PX = 4;
+const COLLAPSE_SNAP_PX = 0;
 
 /** A selection as the live layer reads it (column ranges only matter). */
 export type ResizeSelection = {
@@ -123,10 +128,11 @@ export type ResizeSelection = {
  *
  *   - Non-finite input (a bad pointer event) becomes 0 rather than
  *     propagating a NaN into the column manager.
- *   - A width at or below COLLAPSE_SNAP_PX means the border was
- *     dragged to within a few pixels of the column's left edge, so the
- *     column hides (0). This is the only way a drag collapses a
- *     column — the "flip" into the next column.
+ *   - A width at or below COLLAPSE_SNAP_PX (0) means the border was
+ *     dragged to or past the column's left edge, so the column hides
+ *     (0). This is the only way a drag collapses a column — the
+ *     "flip" into the next column — and it takes the full width of
+ *     the column to get there.
  *   - Any other width below the floor stops at MIN_LIVE_COL_WIDTH
  *     instead of shrinking to a sliver: an ordinary drag cannot wipe
  *     a column out, so two columns stop looking like one by accident.
@@ -533,11 +539,21 @@ export class LiveColumnResize {
             active.startWidths.get(anchorCol) ??
             active.startWidths.get(active.columns[0]) ??
             0;
-        // The raw width the command is about to set, and the clamped
-        // width the user actually saw during the drag. Remember both
-        // so the after-command correction can apply the clamp.
+        // The raw width the command is about to set. The correction
+        // target is the live width the user actually saw during the
+        // drag (the last width the live layer wrote), NOT a re-clamp
+        // of the command's delta: the command's deltaX runs ~2px off
+        // the live delta (its start point is captured a little
+        // differently), and near the floor/snap boundary that is
+        // enough to flip the decision — a drag that stopped at the
+        // 12px floor would collapse to 0 on release. The live width
+        // is already clamped, so it is the authoritative target.
+        // Fall back to clamping the command's raw width only when the
+        // live layer never wrote a width (no live drag to correct
+        // to).
         const rawWidth = startWidth + deltaX;
-        const clampedWidth = clampLiveColumnWidth(rawWidth);
+        const clampedWidth =
+            active.lastAppliedWidth ?? clampLiveColumnWidth(rawWidth);
         this.#pendingCorrection = {
             unitId: active.unitId,
             subUnitId: active.subUnitId,

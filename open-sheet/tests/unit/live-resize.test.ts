@@ -26,23 +26,25 @@ describe('clampLiveColumnWidth', () => {
     });
 
     it('stops an ordinary drag at the floor instead of a sliver', () => {
-        // A width between the snap and the floor (5..11) is an
-        // ordinary drag that got too narrow — it resists collapsing
-        // and stops at the 12px floor instead of disappearing.
+        // A width between zero and the floor (1..11) is an ordinary
+        // drag that got too narrow — it resists collapsing and stops
+        // at the 12px floor instead of disappearing.
         expect(clampLiveColumnWidth(8)).toBe(12);
         expect(clampLiveColumnWidth(11)).toBe(12);
         expect(clampLiveColumnWidth(5)).toBe(12);
+        expect(clampLiveColumnWidth(1)).toBe(12);
+        expect(clampLiveColumnWidth(4)).toBe(12);
         // Exactly at the floor it stays put.
         expect(clampLiveColumnWidth(12)).toBe(12);
     });
 
-    it('snaps to zero only when dragged to within a few px of zero', () => {
-        // The border has to be within 4px of the column's left edge
+    it('snaps to zero only when dragged to or past the column edge', () => {
+        // The border has to reach the column's left edge (width 0)
         // before the column hides — this is the only way a drag
-        // collapses a column.
-        expect(clampLiveColumnWidth(4)).toBe(0);
+        // collapses a column. Anything above zero stops at the
+        // floor instead, even 1px.
         expect(clampLiveColumnWidth(0)).toBe(0);
-        expect(clampLiveColumnWidth(1)).toBe(0);
+        expect(clampLiveColumnWidth(-1)).toBe(0);
     });
 
     it('caps an absurd width at the live maximum', () => {
@@ -78,13 +80,26 @@ describe('liveColumnWidth', () => {
         expect(liveColumnWidth(88, -83)).toBe(12);
     });
 
-    it('collapses only when dragged to within a few px of the edge', () => {
-        // Dragging left by 84 leaves a raw width of 4 — the border is
-        // within the snap distance of the column's left edge, so the
-        // column hides. A drag that stops even 1px short of that
-        // (raw 5) stays at the floor instead.
-        expect(liveColumnWidth(88, -84)).toBe(0);
+    it('collapses only when dragged to or past the column edge', () => {
+        // Dragging left by 84 leaves a raw width of 4 — the border
+        // is still short of the column's left edge, so the column
+        // stops at the floor instead of hiding. Only a drag of the
+        // full width (raw 0) or more hides it.
+        expect(liveColumnWidth(88, -84)).toBe(12);
+        expect(liveColumnWidth(88, -87)).toBe(12);
         expect(liveColumnWidth(88, -88)).toBe(0);
+        expect(liveColumnWidth(88, -90)).toBe(0);
+    });
+
+    it('a narrow column also needs a full-width drag to collapse', () => {
+        // Jeff's video case: a ~40px column in a dense sheet. A
+        // 36px drag (raw 4) used to collapse it under the old 4px
+        // snap; now it stops at the floor, and only dragging the
+        // whole 40px to the edge hides it.
+        expect(liveColumnWidth(40, -36)).toBe(12);
+        expect(liveColumnWidth(40, -28)).toBe(12);
+        expect(liveColumnWidth(40, -40)).toBe(0);
+        expect(liveColumnWidth(40, -45)).toBe(0);
     });
 
     it('is exact at the minimal drag offset (Univer counts from 2)', () => {

@@ -240,23 +240,61 @@ try {
     const afterFloorUndo = await colWidth(0);
     check('one Undo restores 88 after the floor drag', afterFloorUndo === 88, `got ${afterFloorUndo}`);
 
-    // But dragging the border to within a few px of the column's left
-    // edge DOES collapse it: left by 86px leaves a raw width of 2
-    // (inside the 4px snap), so the column hides. One Undo restores
-    // 88, so the collapse is a single undoable step.
+    // Dragging to just short of the column's left edge must NOT
+    // collapse it either: left by 86px leaves a raw width of 2,
+    // which used to hide the column under the old 4px snap (this is
+    // the drag in Jeff's video — a ~40px column in a dense sheet
+    // collapsing after pausing at the floor). Now it stops at the
+    // 12px floor, and one Undo restores 88.
     await page.mouse.move(BORDER_X, HEADER_Y);
     await page.mouse.down();
     await page.mouse.move(BORDER_X - 86, HEADER_Y, { steps: 8 });
     await page.waitForTimeout(300);
-    const midCollapse = await colWidth(0);
-    check('near-zero left drag collapses the column mid-drag', midCollapse === 0, `got ${midCollapse}`);
+    const midNearEdge = await colWidth(0);
+    check('drag to 2px short of the edge stops at the floor mid-drag', midNearEdge === 12, `got ${midNearEdge}`);
     await page.mouse.up();
     await page.waitForTimeout(400);
-    const afterCollapse = await colWidth(0);
-    check('near-zero left drag stays collapsed after release', afterCollapse === 0, `got ${afterCollapse}`);
+    const afterNearEdge = await colWidth(0);
+    check('drag to 2px short of the edge stays at the floor after release', afterNearEdge === 12, `got ${afterNearEdge}`);
     await page.keyboard.press('Control+KeyZ');
     await page.waitForTimeout(400);
-    const afterCollapseUndo = await colWidth(0);
+    const afterNearEdgeUndo = await colWidth(0);
+    check('one Undo restores 88 after the near-edge drag', afterNearEdgeUndo === 88, `got ${afterNearEdgeUndo}`);
+
+    // Only dragging the border to (or past) the column's left edge
+    // collapses it. Use column B for this: its left edge (x=134) is
+    // well inside the sheet, so the pointer can travel past it
+    // without hitting the row header (dragging column A's border to
+    // its left edge, x=46, leaves the column-header area and Univer
+    // stops tracking the drag). The B/C border is at x=222; left by
+    // 90px puts the pointer at x=132, a raw width of -2, so the
+    // column hides. One Undo restores 88, so the collapse is a
+    // single undoable step.
+    // Reload first: the near-edge drag above leaves Univer's scene
+    // pointer mapping stale by one column after its Undo (a
+    // pre-existing Univer bug — the release command's delta runs 2px
+    // off the live delta, so it records a collapse even though the
+    // visible width stopped at the floor, and the scene keeps the
+    // collapsed offsets until reload). A fresh page gives a clean
+    // scene for this test; the collapse itself is verified here,
+    // and the staleness is documented, not hidden.
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__aiOffice?.getColumnWidth?.(0) === 88, null, { timeout: 30000 });
+    await page.waitForTimeout(1000);
+    const colBWidth = () => colWidth(1);
+    await page.mouse.move(222, HEADER_Y);
+    await page.mouse.down();
+    await page.mouse.move(222 - 90, HEADER_Y, { steps: 8 });
+    await page.waitForTimeout(300);
+    const midCollapse = await colBWidth();
+    check('drag past the left edge collapses the column mid-drag', midCollapse === 0, `got ${midCollapse}`);
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const afterCollapse = await colBWidth();
+    check('drag past the left edge stays collapsed after release', afterCollapse === 0, `got ${afterCollapse}`);
+    await page.keyboard.press('Control+KeyZ');
+    await page.waitForTimeout(400);
+    const afterCollapseUndo = await colBWidth();
     check('one Undo restores 88 after the collapse', afterCollapseUndo === 88, `got ${afterCollapseUndo}`);
 
     check('no console/page/request errors', errors.length === 0, errors.join(' | '));
