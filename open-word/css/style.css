@@ -1,0 +1,260 @@
+/* Open Word host shell. The embedded editor brings its own stylesheet;
+   this file only lays out the header, viewer host, footer, and dialog. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1a1d21;
+  --muted: #5b6470;
+  --border: #d9dee6;
+  --accent: #2b579a;
+  --accent-text: #ffffff;
+  --error: #b42318;
+  --shadow: 0 18px 50px rgb(15 23 42 / 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181d;
+    --surface: #20242c;
+    --text: #f2f4f8;
+    --muted: #a7b0bf;
+    --border: #343b47;
+    --accent: #4a7fc4;
+    --error: #ff8a80;
+    --shadow: 0 18px 50px rgb(0 0 0 / 0.5);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body.dragging-file {
+  outline: 3px dashed var(--accent);
+  outline-offset: -10px;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+/* One-line brand row: "Open Word" first, then the suite/document line beside
+   it. The deck line is the flexible item and truncates with an ellipsis,
+   so a long file name can never push the header actions off the row. */
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.brand h1 {
+  flex: none;
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.brand p {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+button svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+/* The SuperDoc toolbar mounts in its own host directly below the app
+   header, so the formatting controls sit immediately under the host
+   actions with no empty strip between them. */
+#toolbar-host {
+  flex: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+#editor-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.app-footer p {
+  margin: 0;
+}
+
+#status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#page-count {
+  flex: none;
+  color: var(--muted);
+}
+
+#status.status-error {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.privacy-note {
+  flex: none;
+  color: var(--muted);
+}
+
+.hidden {
+  display: none;
+}
+
+/* Native modal dialog (Modern Web Guidance: dialog). The browser owns
+   focus containment, Esc, inert background, and focus return; the two
+   overscroll rules stop scroll chaining into the editor behind it. */
+dialog {
+  max-width: min(440px, calc(100vw - 32px));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(15 23 42 / 0.48);
+}
+
+dialog h2 {
+  margin: 0 0 10px;
+  font-size: 19px;
+}
+
+dialog p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+dialog form {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .app-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .app-actions {
+    justify-content: flex-start;
+  }
+
+  .privacy-note {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto;
+  }
+}

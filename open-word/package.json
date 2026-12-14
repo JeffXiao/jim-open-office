@@ -1,0 +1,26 @@
+{
+  "name": "open-word",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify": "node tests/verify.mjs"
+  },
+  "dependencies": {
+    "superdoc": "2.40.0",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "playwright": "1.57.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vitest": "5.1.1"
+  },
+  "description": "Open Word — web-based word processor compatible with Microsoft Word .docx files"
+}

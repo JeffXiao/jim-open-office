@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Open Word — a web-based word processor compatible with Microsoft Word .docx files. Files stay on your device."
+    />
+    <title>Open Word — Jim Open Office</title>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <h1>Open Word</h1>
+        <p>Jim Open Office · <span id="document-name">Untitled document.docx</span></p>
+      </div>
+      <nav class="app-actions" aria-label="Open Word actions">
+        <button type="button" data-action="new">
+          <svg aria-hidden="true"><use data-icon="new"></use></svg>
+          New
+        </button>
+        <button type="button" data-action="open">
+          <svg aria-hidden="true"><use data-icon="open"></use></svg>
+          Open
+        </button>
+        <button type="button" data-action="download" class="primary">
+          <svg aria-hidden="true"><use data-icon="download"></use></svg>
+          Download .docx
+        </button>
+      </nav>
+      <input
+        type="file"
+        id="open-file-input"
+        class="hidden"
+        aria-hidden="true"
+        tabindex="-1"
+      />
+    </header>
+
+    <!-- The SuperDoc toolbar mounts directly below the header: no empty
+         strip between the host actions and the editing controls. -->
+    <div id="toolbar-host" aria-label="Open Word formatting toolbar"></div>
+
+    <main id="editor-host" aria-label="Open Word document editor"></main>
+
+    <footer class="app-footer">
+      <p id="status" role="status">Loading Open Word…</p>
+      <p id="page-count" aria-label="Page count"></p>
+      <p class="privacy-note">Local only — documents are not uploaded.</p>
+    </footer>
+
+    <dialog id="replace-dialog" closedby="any" aria-labelledby="replace-title">
+      <h2 id="replace-title">Replace the current document?</h2>
+      <p>
+        <span id="replace-file-name"></span> has unsaved changes. Save a copy
+        first, or those edits will be lost.
+      </p>
+      <form method="dialog">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="discard">Don't save</button>
+        <button type="submit" value="save" class="primary">Save a copy</button>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+Open Word
+Copyright (c) 2026 Jim Open Office contributors
+
+Open Word is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, version 3 of the License. See the LICENSE file for the
+full text. The corresponding source code is this repository:
+https://github.com/JeffXiao/jim-open-office (the open-word/ folder).
+
+Open Word is built on SuperDoc, the open-source DOCX editor:
+
+  SuperDoc 2.40.0 (npm package "superdoc")
+  Copyright (c) Harbour Enterprises, Inc. and SuperDoc contributors
+  License: AGPL-3.0 (a separate commercial license is also offered)
+  Source:  https://github.com/superdoc/docx-editor
+
+SuperDoc depends on the separately published @superdoc/docx-engine package
+(version 0.39.0, pinned by SuperDoc's package.json), which carries its own
+license files (DOCX-ENGINE-LICENSE.md, NOTICE.md, THIRD_PARTY_NOTICES) in
+its npm tarball. Those files are preserved unmodified in node_modules when
+dependencies are installed, and the engine's corresponding source is
+available from the SuperDoc project above.
+
+Because Open Word incorporates SuperDoc under AGPL-3.0, Open Word as a
+whole is licensed under AGPL-3.0. This applies to the open-word/ folder
+only; the rest of Jim Open Office keeps its own licensing.
