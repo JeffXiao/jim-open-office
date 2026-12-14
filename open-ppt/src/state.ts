@@ -1,5 +1,5 @@
 /**
- * OpenPPT's single state owner.
+ * Open PPT's single state owner.
  *
  * The embedded viewer owns the document model; this class owns only the
  * host shell's view of it — file name, dirty flag, slide count, status

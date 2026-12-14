@@ -1,25 +1,25 @@
-# OpenPPT
+# Open PPT
 
 Live site: https://jeffxiao.github.io/jim-open-office/open-ppt/
 
-OpenPPT is the presentation app in Jim Open Office, beside Open Sheet. It is a
+Open PPT is the presentation app in Jim Open Office, beside Open Sheet. It is a
 web-based editor compatible with Microsoft PowerPoint files: create a deck,
 open a local `.pptx` (also `.ppsx`, `.pptm`, `.potx`, and legacy `.ppt`),
 edit slides with thumbnails and a PowerPoint-style ribbon, present fullscreen,
 and download a `.pptx` that reopens in PowerPoint.
 
-Presentations stay on the device. OpenPPT has no backend, no account, no AI
+Presentations stay on the device. Open PPT has no backend, no account, no AI
 panel, no collaboration, and no share/broadcast service in V1. The current
 deck autosaves to IndexedDB in the browser and is restored on reload.
 
 ## How it works
 
-- Host shell (`src/app.ts`): OpenPPT header actions (New / Open /
+- Host shell (`src/app.ts`): Open PPT header actions (New / Open /
   Download .pptx / Present), confirmation dialog, drag-and-drop, status line,
   and host-owned IndexedDB autosave.
 - Editor engine: `pptx-vanilla-viewer` 4.14.1 (Apache-2.0), embedded with
   editing enabled. The vanilla binding was chosen over the React binding
-  because OpenPPT needs no framework and the package carries its own
+  because Open PPT needs no framework and the package carries its own
   dependencies.
 - Blank decks and test fixtures are generated with `ooxml-core` 2.19.0
   (`ooxml-core/pptx`), the same core version the viewer depends on, so New,
@@ -35,7 +35,7 @@ deck autosaves to IndexedDB in the browser and is restored on reload.
 harness (open → edit → download → reopen). It is not a guarantee of 100%
 fidelity for every PowerPoint feature. In particular, verify real decks that
 use complex animations/transitions, SmartArt, embedded OLE objects, macros,
-unusual themes/fonts, or password protection before relying on OpenPPT as
+unusual themes/fonts, or password protection before relying on Open PPT as
 their only editor. Macros are never executed. PDF/PNG export is available
 through the editor's File > Export UI; V1 verification covers the `.pptx`
 path, present mode, and local autosave.
@@ -71,7 +71,7 @@ Open the URL Vite prints (the app is served under
 ```sh
 npm test          # unit tests: 78 passing
 npm run build     # TypeScript + Vite production build into dist/
-npm run verify    # Playwright harness against the served build: 27/27 checks
+npm run verify    # Playwright harness against the served build: 30/30 checks
 npm run preview   # serve the production build locally
 ```
 
@@ -80,7 +80,7 @@ deck under `tests/downloads/` (ignored by git) and downloads the edited deck
 there to reopen and verify it. No personal files are used.
 
 Note on installs: use `npm ci --legacy-peer-deps` because
-`pptx-vanilla-viewer` declares optional AI/collaboration peers that OpenPPT
+`pptx-vanilla-viewer` declares optional AI/collaboration peers that Open PPT
 deliberately does not install, and npm's strict peer resolver crashes on that
 graph. The GitHub Pages workflow uses the same flag. Direct dependencies are
 pinned to exact versions and the lockfile carries registry URLs and integrity
@@ -104,7 +104,7 @@ hashes.
 
 ## Browser support
 
-OpenPPT targets modern desktop browsers with IndexedDB, the File API, and
+Open PPT targets modern desktop browsers with IndexedDB, the File API, and
 native `<dialog>` support (current Chrome, Edge, Firefox, and Safari). The
 confirmation dialog uses `closedby="any"` as progressive enhancement; where
 unsupported, Esc still dismisses it and the safe Cancel action is focused.

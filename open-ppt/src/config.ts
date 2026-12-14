@@ -1,15 +1,15 @@
 /**
- * OpenPPT's named constants.
+ * Open PPT's named constants.
  *
  * Jeff's web-development rule is that numbers with meaning live in one
  * frozen config object instead of appearing as magic literals in the app.
  * The security limits below are deliberately tighter than the PPTX
- * engine's defaults: OpenPPT is a local, single-user editor, so a deck
+ * engine's defaults: Open PPT is a local, single-user editor, so a deck
  * that needs more than these bounds is treated as hostile or accidental
  * rather than as a normal presentation.
  */
 export const CONFIG = Object.freeze({
-    APP_NAME: 'OpenPPT',
+    APP_NAME: 'Open PPT',
     SUITE_NAME: 'Jim Open Office',
     DEFAULT_FILE_NAME: 'Untitled presentation.pptx',
     DEFAULT_TITLE: 'Untitled presentation',
@@ -36,7 +36,7 @@ export const CONFIG = Object.freeze({
     // would turn typing into a stream of multi-megabyte writes.
     AUTOSAVE_DEBOUNCE_MS: 800,
 
-    // IndexedDB names are OpenPPT-specific so the deck can never collide
+    // IndexedDB names are Open PPT-specific so the deck can never collide
     // with Open Sheet's workbook record on the same origin.
     IDB_DB_NAME: 'open-ppt',
     IDB_STORE_NAME: 'presentations',
@@ -48,7 +48,7 @@ export const CONFIG = Object.freeze({
     MAX_TIMESTAMP_FUTURE_SKEW_MS: 24 * 60 * 60 * 1000,
 });
 
-/** Extensions OpenPPT accepts from the host picker / drag-and-drop. */
+/** Extensions Open PPT accepts from the host picker / drag-and-drop. */
 export const ACCEPTED_EXTENSIONS = Object.freeze([
     '.pptx',
     '.ppsx',

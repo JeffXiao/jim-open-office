@@ -21,5 +21,5 @@
     "vite": "8.3.6",
     "vitest": "5.1.1"
   },
-  "description": "OpenPPT \u2014 web-based presentation editor compatible with Microsoft PowerPoint .pptx files"
+  "description": "Open PPT \u2014 web-based presentation editor compatible with Microsoft PowerPoint .pptx files"
 }

@@ -1,5 +1,5 @@
 /**
- * File-boundary validation for OpenPPT.
+ * File-boundary validation for Open PPT.
  *
  * Everything in this module treats the picked file as untrusted input:
  * the extension is only a hint, the size is checked before the bytes are
@@ -31,7 +31,7 @@ export function fileExtension(fileName: string): string {
     return base.slice(dot);
 }
 
-/** True when the extension is one OpenPPT accepts. */
+/** True when the extension is one Open PPT accepts. */
 export function isAcceptedExtension(extension: string): extension is AcceptedExtension {
     return (ACCEPTED_EXTENSIONS as readonly string[]).includes(extension);
 }
@@ -64,7 +64,7 @@ export function validatePickedFile(file: { name: string; size: number }): FileVa
     if (!isAcceptedExtension(extension)) {
         return {
             ok: false,
-            message: `“${displayFileName(file.name)}” is not a PowerPoint file OpenPPT can open. Choose a .pptx, .ppsx, .pptm, .potx, or .ppt file.`,
+            message: `“${displayFileName(file.name)}” is not a PowerPoint file Open PPT can open. Choose a .pptx, .ppsx, .pptm, .potx, or .ppt file.`,
         };
     }
     if (!Number.isSafeInteger(file.size) || file.size <= 0) {
@@ -73,7 +73,7 @@ export function validatePickedFile(file: { name: string; size: number }): FileVa
     if (file.size > CONFIG.MAX_FILE_BYTES) {
         return {
             ok: false,
-            message: `“${displayFileName(file.name)}” is ${formatBytes(file.size)}, over OpenPPT's ${formatBytes(CONFIG.MAX_FILE_BYTES)} limit.`,
+            message: `“${displayFileName(file.name)}” is ${formatBytes(file.size)}, over Open PPT's ${formatBytes(CONFIG.MAX_FILE_BYTES)} limit.`,
         };
     }
     return { ok: true, extension };
@@ -94,7 +94,7 @@ export function validatePresentationBytes(
     if (bytes.length > CONFIG.MAX_FILE_BYTES) {
         return {
             ok: false,
-            message: `That presentation is ${formatBytes(bytes.length)}, over OpenPPT's ${formatBytes(CONFIG.MAX_FILE_BYTES)} limit.`,
+            message: `That presentation is ${formatBytes(bytes.length)}, over Open PPT's ${formatBytes(CONFIG.MAX_FILE_BYTES)} limit.`,
         };
     }
     if (extension === '.ppt') {
@@ -129,7 +129,7 @@ export function displayFileName(fileName: string): string {
 }
 
 /**
- * The download name for the current deck. OpenPPT always saves OOXML, so
+ * The download name for the current deck. Open PPT always saves OOXML, so
  * legacy/other extensions become .pptx; path separators and control
  * characters are stripped so the name cannot escape the download folder
  * on any platform.

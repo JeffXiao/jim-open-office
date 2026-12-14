@@ -1,5 +1,5 @@
 /**
- * IndexedDB autosave for OpenPPT.
+ * IndexedDB autosave for Open PPT.
  *
  * The host owns autosave (the engine's recovery autosave is disabled) so
  * restore is deterministic: exactly one record, written debounced after

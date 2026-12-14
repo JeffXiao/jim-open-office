@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import { PresentationState } from '../../src/state';
 
 describe('PresentationState', () => {
-    it('starts busy with the default OpenPPT deck name', () => {
+    it('starts busy with the default Open PPT deck name', () => {
         const state = new PresentationState();
         expect(state.snapshot.fileName).toBe(CONFIG.DEFAULT_FILE_NAME);
         expect(state.snapshot.busy).toBe(true);

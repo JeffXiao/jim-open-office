@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
 /**
- * OpenPPT build configuration.
+ * Open PPT build configuration.
  *
  * Served from GitHub Pages under /jim-open-office/open-ppt/, so asset
  * URLs carry that base. Output follows Jeff's layout rule: JavaScript in

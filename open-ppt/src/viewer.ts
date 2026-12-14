@@ -1,5 +1,5 @@
 /**
- * Adapter between OpenPPT's host shell and the pptx-viewer engine.
+ * Adapter between Open PPT's host shell and the pptx-viewer engine.
  *
  * Keeping every engine option in this one module matters for security:
  * the privacy switches (no Google Fonts, no external content, no AI, no
@@ -23,7 +23,7 @@ export type ViewerCallbacks = {
 export type { PptxViewerInstance };
 
 /**
- * Create the embedded editor with OpenPPT's fixed policy options.
+ * Create the embedded editor with Open PPT's fixed policy options.
  *
  * Engine recovery autosave is disabled on purpose: the host owns the
  * single IndexedDB autosave record, so there is never a race between an
@@ -70,7 +70,7 @@ export async function createViewer(
             hiddenDialogs: ['share', 'broadcast'],
             // The host header owns branding/actions; hiding the engine
             // title bar also removes its inert AutoSave switch, which
-            // would contradict OpenPPT's host-owned autosave.
+            // would contradict Open PPT's host-owned autosave.
             hiddenPanels: ['titleBar'],
             capabilities: { share: false },
         },

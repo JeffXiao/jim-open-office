@@ -1,5 +1,5 @@
 /**
- * OpenPPT host shell: header actions, file open/new/download/present,
+ * Open PPT host shell: header actions, file open/new/download/present,
  * confirmation dialog, drag-and-drop, status line, and autosave wiring.
  *
  * The document itself lives in the embedded viewer; this class owns the
@@ -36,7 +36,7 @@ type Elements = {
 function requireElement<T extends HTMLElement>(selector: string): T {
     const element = document.querySelector<T>(selector);
     if (element === null) {
-        throw new Error(`OpenPPT shell is missing ${selector}`);
+        throw new Error(`Open PPT shell is missing ${selector}`);
     }
     return element;
 }
@@ -100,8 +100,8 @@ export class App {
                 this.#scheduleAutosave(bytes);
             }
         } catch (error) {
-            console.error('Failed to start OpenPPT.', error);
-            this.#state.setError('OpenPPT failed to load — see the browser console.');
+            console.error('Failed to start Open PPT.', error);
+            this.#state.setError('Open PPT failed to load — see the browser console.');
         }
     }
 
@@ -181,7 +181,7 @@ export class App {
         elements.fileName.textContent = snapshot.fileName;
         elements.status.textContent = snapshot.status;
         elements.status.classList.toggle('status-error', snapshot.statusIsError);
-        document.title = `${snapshot.dirty ? '• ' : ''}${snapshot.fileName} — OpenPPT`;
+        document.title = `${snapshot.dirty ? '• ' : ''}${snapshot.fileName} — Open PPT`;
         for (const button of elements.buttons) {
             button.disabled = snapshot.busy;
         }
@@ -266,8 +266,8 @@ export class App {
             const bytes = await createBlankPresentationBytes();
             await this.#loadBytes(bytes, CONFIG.DEFAULT_FILE_NAME, 'New presentation ready.');
         } catch (error) {
-            console.error('OpenPPT could not create a presentation.', error);
-            this.#state.setError('OpenPPT could not create a new presentation.');
+            console.error('Open PPT could not create a presentation.', error);
+            this.#state.setError('Open PPT could not create a new presentation.');
         }
     }
 
@@ -291,9 +291,9 @@ export class App {
                 `Opened “${displayFileName(file.name)}”.`,
             );
         } catch (error) {
-            console.error('OpenPPT could not open the file.', error);
+            console.error('Open PPT could not open the file.', error);
             this.#state.setError(
-                `OpenPPT could not open “${displayFileName(file.name)}”. The current presentation is unchanged.`,
+                `Open PPT could not open “${displayFileName(file.name)}”. The current presentation is unchanged.`,
             );
         } finally {
             if (this.#state.snapshot.busy) {
@@ -337,8 +337,8 @@ export class App {
             this.#state.setDirty(false);
             this.#state.setStatus(`Saved “${name}”.`);
         } catch (error) {
-            console.error('OpenPPT could not save the presentation.', error);
-            this.#state.setError('OpenPPT could not save the presentation.');
+            console.error('Open PPT could not save the presentation.', error);
+            this.#state.setError('Open PPT could not save the presentation.');
         } finally {
             this.#state.setBusy(false);
         }
@@ -351,8 +351,8 @@ export class App {
         try {
             await this.#viewer.enterPresentation();
         } catch (error) {
-            console.error('OpenPPT could not start the presentation.', error);
-            this.#state.setError('OpenPPT could not start the presentation.');
+            console.error('Open PPT could not start the presentation.', error);
+            this.#state.setError('Open PPT could not start the presentation.');
         }
     }
 
@@ -377,7 +377,7 @@ export class App {
                     }
                 })
                 .catch((error: unknown) => {
-                    console.error('OpenPPT autosave failed.', error);
+                    console.error('Open PPT autosave failed.', error);
                     this.#state.setError(
                         'Autosave failed — download the presentation to keep a copy.',
                     );

@@ -8,7 +8,7 @@ GitHub Pages at https://jeffxiao.github.io/jim-open-office/.
 | App | Folder | Live |
 | --- | --- | --- |
 | Open Sheet (spreadsheet) | `open-sheet/` | https://jeffxiao.github.io/jim-open-office/open-sheet/ |
-| OpenPPT (presentations) | `open-ppt/` | https://jeffxiao.github.io/jim-open-office/open-ppt/ |
+| Open PPT (presentations) | `open-ppt/` | https://jeffxiao.github.io/jim-open-office/open-ppt/ |
 | Open Word (word processor) | `open-word/` (not built yet) | — |
 
 The site root is a small landing page (`index.html`) linking to the apps.
@@ -17,12 +17,12 @@ The site root is a small landing page (`index.html`) linking to the apps.
 
 - `open-sheet/` — the Univer Sheets app (Vite + TypeScript). Its own
   README lives inside that folder.
-- `open-ppt/` — OpenPPT, the PowerPoint-compatible presentation app
+- `open-ppt/` — Open PPT, the PowerPoint-compatible presentation app
   (Vite + TypeScript, pptx-viewer engine). Its own README lives inside
   that folder.
 - `.github/workflows/deploy.yml` — builds `open-sheet/` and `open-ppt/`,
   then assembles the Pages artifact: the landing page at the root, the
-  built sheet under `open-sheet/`, and OpenPPT under `open-ppt/`.
+  built sheet under `open-sheet/`, and Open PPT under `open-ppt/`.
 
 ## Develop
 

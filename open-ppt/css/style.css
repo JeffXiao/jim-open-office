@@ -1,4 +1,4 @@
-/* OpenPPT host shell. The embedded editor brings its own stylesheet;
+/* Open PPT host shell. The embedded editor brings its own stylesheet;
    this file only lays out the header, viewer host, footer, and dialog. */
 
 :root {
@@ -57,24 +57,34 @@ body.dragging-file {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 8px 14px;
+  padding: 6px 14px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
+/* One-line brand row: "Open PPT" first, then the suite/deck line beside
+   it. The deck line is the flexible item and truncates with an ellipsis,
+   so a long file name can never push the header actions off the row. */
 .brand {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .brand h1 {
+  flex: none;
   margin: 0;
   font-size: 20px;
   line-height: 1.1;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .brand p {
-  margin: 2px 0 0;
+  min-width: 0;
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
@@ -84,6 +94,7 @@ body.dragging-file {
 
 .app-actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
@@ -134,6 +145,14 @@ button svg {
   flex: 1;
   min-height: 0;
   position: relative;
+}
+
+/* Remove the engine's mostly-empty primary strip above the ribbon tabs.
+   The host header already owns Present, and the remaining strip actions
+   duplicate File/Slide Show/View paths, so hiding the whole row gives
+   the slide canvas back a full toolbar-height band with no dead space. */
+#viewer-host [data-pptx-chrome="ribbon-primary"] {
+  display: none !important;
 }
 
 .app-footer {

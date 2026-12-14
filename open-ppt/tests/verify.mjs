@@ -1,5 +1,5 @@
 /**
- * OpenPPT served-build verification harness.
+ * Open PPT served-build verification harness.
  *
  * Serves dist/ under the GitHub Pages base path, drives the real app in
  * Chromium, and checks the V1 contract end to end: blank deck, open a
@@ -36,11 +36,11 @@ function check(name, condition, detail = '') {
 
 async function makeSampleDeck() {
     const { handler, data, createSlide } = await PptxHandler.createBlank({
-        title: 'OpenPPT Sample',
+        title: 'Open PPT Sample',
     });
     data.slides.push(
         createSlide('Title Slide')
-            .addText('OpenPPT Sample', { fontSize: 40, x: 80, y: 80, width: 900, height: 80 })
+            .addText('Open PPT Sample', { fontSize: 40, x: 80, y: 80, width: 900, height: 80 })
             .addText('Round trip works', { fontSize: 24, x: 80, y: 190, width: 900, height: 60 })
             .build(),
         createSlide('Title Slide')
@@ -123,8 +123,26 @@ page.on('request', (request) => {
 try {
     await page.goto(url);
     await waitForStatus(page, /Autosaved locally|New presentation ready/);
-    check('page title names OpenPPT', (await page.title()).includes('OpenPPT'), await page.title());
-    check('header brands OpenPPT', (await page.locator('.brand h1').innerText()) === 'OpenPPT');
+    check('page title names Open PPT', (await page.title()).includes('Open PPT'), await page.title());
+    check('header brands Open PPT', (await page.locator('.brand h1').innerText()) === 'Open PPT');
+    const headerLayout = await page.evaluate(() => {
+        const brand = document.querySelector('.brand h1')?.getBoundingClientRect();
+        const deckLine = document.querySelector('.brand p')?.getBoundingClientRect();
+        const header = document.querySelector('.app-header')?.getBoundingClientRect();
+        const primary = document.querySelector('[data-pptx-chrome="ribbon-primary"]');
+        const tabs = document.querySelector('pptx-ui-ribbon-tabs')?.getBoundingClientRect();
+        return {
+            deckLineBesideBrand: Boolean(
+                brand && deckLine && deckLine.left > brand.right && Math.abs(deckLine.top - brand.top) < 12,
+            ),
+            primaryStripHidden: !primary || getComputedStyle(primary).display === 'none',
+            tabsDirectlyBelowHeader: Boolean(header && tabs && Math.abs(tabs.top - header.bottom) <= 2),
+            detail: { brand, deckLine, header, tabs },
+        };
+    });
+    check('suite/deck line sits beside Open PPT', headerLayout.deckLineBesideBrand, JSON.stringify(headerLayout.detail));
+    check('empty engine primary strip is removed', headerLayout.primaryStripHidden);
+    check('ribbon tabs sit directly below the header', headerLayout.tabsDirectlyBelowHeader, JSON.stringify(headerLayout.detail));
     for (const action of ['new', 'open', 'download', 'present']) {
         check(
             `host action "${action}" is visible`,
@@ -151,7 +169,7 @@ try {
     // Open the generated sample through the host file input.
     await page.locator('#open-file-input').setInputFiles(samplePath);
     await waitForStatus(page, /Opened “sample\.pptx”|Autosaved locally/);
-    await page.getByText('OpenPPT Sample', { exact: true }).first().waitFor({ timeout: 30000 });
+    await page.getByText('Open PPT Sample', { exact: true }).first().waitFor({ timeout: 30000 });
     await page.waitForFunction(
         () => document.querySelector('#deck-name')?.textContent === 'sample.pptx',
         undefined,
@@ -200,13 +218,13 @@ try {
     check('downloaded deck reopens with three slides', reopened.slides.length === 3, String(reopened.slides.length));
     check(
         'downloaded deck keeps sample text',
-        JSON.stringify(reopened.slides).includes('OpenPPT Sample'),
+        JSON.stringify(reopened.slides).includes('Open PPT Sample'),
     );
 
     // Reload: host autosave restores the sample deck.
     await page.reload();
     await waitForStatus(page, /Restored autosaved|Autosaved locally/);
-    await page.getByText('OpenPPT Sample', { exact: true }).first().waitFor({ timeout: 30000 });
+    await page.getByText('Open PPT Sample', { exact: true }).first().waitFor({ timeout: 30000 });
     check('autosave restores the deck after reload', true);
     check(
         'restored deck name is preserved',
@@ -231,14 +249,14 @@ try {
     await writeFile(hugePath, '');
     await truncate(hugePath, MAX_FILE_BYTES + 1);
     await page.locator('#open-file-input').setInputFiles(hugePath);
-    await waitForStatus(page, /over OpenPPT's 50\.0 MiB limit/);
+    await waitForStatus(page, /over Open PPT's 50\.0 MiB limit/);
     check('oversized file is rejected by the size cap', true);
 
     // New presentation replaces the clean restored deck.
     await page.locator('[data-action="new"]').click();
     await waitForStatus(page, /New presentation ready|Autosaved locally/);
     await page.getByText('Untitled presentation', { exact: true }).first().waitFor({ timeout: 30000 });
-    check('New creates a blank OpenPPT deck', true);
+    check('New creates a blank Open PPT deck', true);
 
     // Present mode starts without an error status.
     await page.locator('[data-action="present"]').click();
@@ -261,7 +279,7 @@ try {
     server.close();
 }
 
-console.log(`\nOpenPPT verify: ${checks - failures}/${checks} checks passed`);
+console.log(`\nOpen PPT verify: ${checks - failures}/${checks} checks passed`);
 if (failures > 0) {
     process.exit(1);
 }

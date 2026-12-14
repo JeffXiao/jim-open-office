@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ACCEPTED_EXTENSIONS, CONFIG, FILE_INPUT_ACCEPT } from '../../src/config';
 
-describe('OpenPPT config', () => {
-    it('uses the official OpenPPT name', () => {
-        expect(CONFIG.APP_NAME).toBe('OpenPPT');
+describe('Open PPT config', () => {
+    it('uses the official Open PPT name', () => {
+        expect(CONFIG.APP_NAME).toBe('Open PPT');
         expect(CONFIG.DEFAULT_FILE_NAME).toContain('presentation.pptx');
     });
 
