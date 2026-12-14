@@ -35,15 +35,21 @@ integrity hash when installing dependencies.
   keeps showing it after a reload; a blank workbook shows "Untitled".
 - Conditional formatting (single-color highlight rules) — see
   "Conditional formatting" below.
-- A minimal app shell: toolbar (Export .xlsx / Reset),
-  the sheet, a status line, and a native-dialog reset confirmation.
+- A Google Sheets-style app shell: title and account on the first header
+  row, a menu bar (File / Edit / View / Insert / Format / Data / Tools /
+  Help) on the second — New/Open/Download, clipboard, freeze, insert,
+  text formatting, conditional formatting, Solver, and About live there,
+  with their original icons — above Univer's ribbon, plus a status line
+  and native-dialog confirmations. (Data > Split text to columns is
+  deliberately absent: Univer 1.5.2 has the command but no dialog for
+  choosing a delimiter, so a menu item could only guess one.)
 - An optional Sign in button (Google). Signing in is never required: the
   sheet works fully without it, and it does not gate anything. See
   "Sign-in (optional)" below.
 
 ## Sign-in (optional)
 
-- The toolbar has a Sign in button. When a Google OAuth client ID is
+- The header has a Sign in button (top right). When a Google OAuth client ID is
   configured, Google's own "Sign in with Google" button renders there;
   otherwise the plain button explains that setup is needed.
 - To enable it, paste the OAuth 2.0 client ID (Web application, Authorized
@@ -72,8 +78,8 @@ Modules split by concern, one state owner (`App`), frozen `CONFIG`,
 event delegation in the shell, CSS classes (never `el.style.*`), real SVG
 icons under `src/assets/icons/` — see `~/workspace/custom-skills/web-development/SKILL.md`.
 Modern Web Guidance is consulted per UI pattern before building it; the
-guides that shaped this shell are `toolbar`, `dialog`,
-`light-dismiss-a-dialog`, and `css`. The `interactions-in-complex-layouts`
+guides that shaped this shell are `app-menus`, `menu`, `toolbar`,
+`dialog`, `light-dismiss-a-dialog`, and `css`. The `interactions-in-complex-layouts`
 guide was checked and deliberately not applied: the grid is rendered by
 Univer, not by our code.
 
@@ -87,7 +93,8 @@ Univer, not by our code.
 | `src/storage.ts` | IndexedDB save/load/delete of the snapshot. |
 | `src/exporter.ts` | Snapshot → SheetJS .xlsx (formulas preserved). |
 | `src/importer.ts` | Local .xlsx/.xls file → snapshot (the exporter's mirror). |
-| `src/ui.ts` | Toolbar, status live region, reset, open, and Solver dialogs. |
+| `src/ui.ts` | Header shell, status live region, reset, open, and Solver dialogs. |
+| `src/menu-bar.ts` | The menu bar: model as data, popover dropdowns, keyboard/hover behaviour. |
 | `css/style.css` | Shell stylesheet (cascade layers, design tokens). |
 | `src/solver/engine.ts` | Pure optimizer (gradient L-BFGS + penalty, Nelder-Mead fallback): no Univer dependency. |
 | `src/solver/model.ts` | Sheet bridge: address parsing, trial writes, formula evaluation. |
@@ -95,8 +102,9 @@ Univer, not by our code.
 ## Test hook
 
 `window.__aiOffice` exposes `{ setCell(address, value), getStatus(),
-inspectCell(address), listSheets() }` for the automated harness and manual
-checks. It is a development hook, not a user feature.
+inspectCell(address), listSheets(), getColumnWidth(column),
+selectCell(address), getSheetState() }` for the automated harness and
+manual checks. It is a development hook, not a user feature.
 
 ## Testing
 
@@ -127,7 +135,14 @@ Two layers, each covering what the other cannot reach:
   boots in a real browser, the Univer sheet renders, formulas recalculate,
   save/reload persists, export downloads, and the reset dialog works.
   The browser parts the unit tests cannot reach — the Univer editor itself
-  and the toolbar/dialog shell — are covered here, not by fakes.
+  and the menu-bar/dialog shell — are covered here, not by fakes.
+- `npx vite build --outDir dist-menu-bar && node tests/verify-menu-bar.mjs`
+  — the menu bar in a real browser (its own port, 4177): structure, one
+  tab stop, preview/hover/keyboard behaviour, and every menu item clicked
+  with its real effect asserted (clipboard against the real clipboard,
+  freeze/gridlines state, inserted rows/columns shifting values, format
+  flags, the conditional-formatting panel, Solver, About, Download, Open,
+  New). The dist-menu-bar build deletes itself at the end of the run.
 - `npx vite build --outDir dist-import && node tests/verify-import.mjs` —
   the Open flow in a real browser (its own port, 4174, so it never clashes
   with the main harness): picking a file asks for confirmation, Cancel
@@ -153,11 +168,12 @@ Google Sheets-style single-color rules, built on Univer's official
 evaluation, the rules panel and rule editor, and live re-evaluation on
 edits and recalculation.
 
-Entry points: the **Conditional formatting…** row at the bottom of the
-fill-color popup (formatting toolbar's paint-bucket button) and the
-same row at the bottom of the font-color popup (the 'A' button); each
-sits right after its popup's Reset row. The Data tab's **Manage
-Conditional Formatting** ribbon item the plugin adds is a third way in.
+Entry points: **Data > Conditional formatting** in the menu bar, the
+**Conditional formatting…** row at the bottom of the fill-color popup
+(formatting toolbar's paint-bucket button), and the same row at the
+bottom of the font-color popup (the 'A' button); each popup row sits
+right after its popup's Reset row. The Data tab's **Manage Conditional
+Formatting** ribbon item the plugin adds is another way in.
 Each row is a child menu item merged under its color menu item — the
 same mechanism Univer itself uses for each popup's Reset row — and it
 opens the same rules panel the old toolbar button did. The toolbar button
@@ -210,7 +226,7 @@ by `tests/verify-cf.mjs`, not by fakes.
 
 ## Solver
 
-A free, Excel-style Solver in the toolbar (no subscription). Set Objective,
+A free, Excel-style Solver under Tools > Solver (no subscription). Set Objective,
 Max / Min / Value Of, By Changing Variable Cells (one contiguous range),
 constraints (cell or range, `>=` / `<=` / `=` against a number or a cell),
 "Make Unconstrained Variables Non-Negative", and GRG Nonlinear as the

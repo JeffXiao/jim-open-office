@@ -41,6 +41,19 @@ function check(name, ok, detail = '') {
     console.log(`${ok ? '  ok' : 'FAIL'}  ${name}${detail === '' ? '' : ` — ${detail}`}`);
 }
 
+
+/**
+ * Choose an item from the menu bar: click the top-level trigger, then
+ * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
+ * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ */
+async function clickMenuItem(page, menuId, itemId) {
+    await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
+    const menuItem = page.locator(`button[data-menu-item-id="${itemId}"]`);
+    await menuItem.waitFor({ state: 'visible', timeout: 5000 });
+    await menuItem.click();
+}
+
 /** Serve dist-import under the Pages base path. */
 function serve() {
     return new Promise((resolve) => {
@@ -128,7 +141,8 @@ try {
     await page.evaluate(() => window.__aiOffice.setCell('A1', 99));
     check('marker cell set (A1 = 99)', (await inspect('A1'))?.rawValue === 99);
 
-    const openButton = page.locator('[data-action="open"]');
+    // File > Open… (the Open toolbar button moved into the menu bar).
+    const openButton = { click: () => clickMenuItem(page, 'file', 'file-open') };
     const openDialog = page.locator('#open-dialog');
     const fileInput = page.locator('#open-file-input');
 
@@ -205,6 +219,14 @@ try {
         null,
         { timeout: 5000 },
     );
+    // The workbook replacement is async; poll for the imported value
+    // rather than reading once (the status line can land a beat before
+    // the new workbook's cells are readable).
+    await page
+        .waitForFunction(() => window.__aiOffice.inspectCell('A1')?.rawValue === 2, null, {
+            timeout: 10000,
+        })
+        .catch(() => {});
     check("Don't save opens the file, discarding the marker", (await inspect('A1'))?.rawValue === 2);
 
     // The import persists: reload and the imported values are still there.
@@ -222,10 +244,10 @@ try {
         (await page.locator('#workbook-name').textContent()) ?? '',
     );
 
-    // Opening a file on a blank sheet asks nothing: reset to blank first,
+    // Opening a file on a blank sheet asks nothing: File > New to blank first,
     // then pick the file — no open dialog, the file opens at once.
     const resetDialog = page.locator('#reset-dialog');
-    await page.locator('[data-action="reset"]').click();
+    await clickMenuItem(page, 'file', 'file-new');
     await resetDialog.waitFor({ state: 'visible', timeout: 5000 });
     await resetDialog.locator('button[value="discard"]').click();
     await resetDialog.waitFor({ state: 'hidden', timeout: 5000 });

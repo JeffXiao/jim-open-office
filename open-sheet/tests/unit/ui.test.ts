@@ -18,16 +18,20 @@ import {
 } from '../../src/ui';
 
 describe('isToolbarAction', () => {
-    it('accepts every toolbar action the shell handles', () => {
-        for (const action of ['open', 'export', 'reset', 'solver', 'signin', 'signout']) {
+    it('accepts every account-toolbar action the shell handles', () => {
+        for (const action of ['signin', 'signout']) {
             expect(isToolbarAction(action)).toBe(true);
         }
     });
 
-    it('rejects the removed Conditional formatting toolbar action', () => {
-        // The 'format' button was removed when the entry moved inside the
-        // color popups (Nov 29); a stray data-action="format" must be ignored.
-        expect(isToolbarAction('format')).toBe(false);
+    it('rejects the removed toolbar actions (they live in the menu bar now)', () => {
+        // 'format' moved into the color popups (Nov 29); Open, Export,
+        // Reset, and Solver moved into the menu bar (File > New/Open/
+        // Download, Tools > Solver). A stray data-action with any of
+        // those values must be ignored by the account toolbar.
+        for (const action of ['format', 'open', 'export', 'reset', 'solver']) {
+            expect(isToolbarAction(action)).toBe(false);
+        }
     });
 
     it('rejects null, empty, and unknown strings', () => {
@@ -38,10 +42,10 @@ describe('isToolbarAction', () => {
     });
 
     it('is case-sensitive and whitespace-sensitive', () => {
-        expect(isToolbarAction('Open')).toBe(false);
-        expect(isToolbarAction('SOLVER')).toBe(false);
-        expect(isToolbarAction(' solver')).toBe(false);
-        expect(isToolbarAction('solver ')).toBe(false);
+        expect(isToolbarAction('Signin')).toBe(false);
+        expect(isToolbarAction('SIGNOUT')).toBe(false);
+        expect(isToolbarAction(' signin')).toBe(false);
+        expect(isToolbarAction('signout ')).toBe(false);
     });
 });
 

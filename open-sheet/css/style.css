@@ -7,6 +7,11 @@
  *   properties, no global resets, no BEM.
  * - dialog: dialog:modal scroll containment, backdrop styling, never set
  *   display on dialog unconditionally.
+ * - app-menus + menu: the menu bar is one continuous strip (no gaps or
+ *   borders between triggers), dropdowns are popovers positioned by CSS
+ *   anchor positioning where supported with a script fallback, menu rows
+ *   reserve a fixed icon slot so labels align, and switching between open
+ *   menus is instant (no transition) like a native menubar.
  */
 
 @layer reset, base, theme, components;
@@ -73,14 +78,21 @@
 }
 
 @layer components {
+    /* Two rows, Google Sheets style: title + account, then the menu bar.
+       Both rows are kept compact so the grid keeps its height. */
     .app-header {
+        display: flex;
+        flex-direction: column;
+        background: var(--color-surface);
+        border-block-end: 1px solid var(--color-border);
+    }
+
+    .app-header-row {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: var(--space-sm) var(--space-md);
-        padding: var(--space-sm) var(--space-md);
-        background: var(--color-surface);
-        border-block-end: 1px solid var(--color-border);
+        padding: var(--space-sm) var(--space-md) 0;
     }
 
     .app-header h1 {
@@ -118,12 +130,6 @@
         gap: calc(var(--space-sm) / 2);
     }
 
-    #app-toolbar [role='separator'] {
-        inline-size: 1px;
-        block-size: 1.5rem;
-        background: var(--color-border);
-    }
-
     #app-toolbar button {
         display: inline-flex;
         align-items: center;
@@ -147,12 +153,6 @@
         outline-offset: 2px;
     }
 
-    #app-toolbar button svg {
-        inline-size: 1rem;
-        block-size: 1rem;
-        fill: currentColor;
-    }
-
     #app-toolbar .auth-group {
         align-items: center;
     }
@@ -173,6 +173,148 @@
         inline-size: 1.5rem;
         block-size: 1.5rem;
         border-radius: 50%;
+    }
+
+
+    /* The menu bar strip: one continuous row of triggers with no gaps or
+       borders between them — visually separate buttons would signal one
+       Tab stop each, a continuous bar signals one widget (app-menus). */
+    .app-menu-bar {
+        display: flex;
+        align-items: stretch;
+        padding-inline: calc(var(--space-md) - 0.5rem);
+        padding-block-end: 0.25rem;
+    }
+
+    .menu-bar-trigger {
+        padding: 0.25rem 0.5rem;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--color-text);
+        font-size: 0.9rem;
+        cursor: pointer;
+    }
+
+    .menu-bar-trigger:hover {
+        background: var(--color-selected-bg);
+    }
+
+    /* The trigger whose menu is open or previewed stays highlighted, so
+       it is always clear which menu is showing. */
+    .menu-bar-trigger[aria-expanded='true'] {
+        background: var(--color-selected-bg);
+    }
+
+    .menu-bar-trigger:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: -2px;
+    }
+
+    /* Dropdowns are popovers. The base placement is fixed with inset
+       auto so script positioning (the no-anchor-positioning fallback,
+       which sets left/top) is viewport-relative; anchor positioning
+       below overrides placement where supported. A popover must never
+       keep the UA's centred default for a menu. */
+    .menu-bar-menu {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        min-inline-size: 13rem;
+        padding: 0.25rem;
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+    }
+
+    @supports (position-area: block-end) {
+        /* Below the trigger, left edges aligned, flipping when the menu
+           would overflow. The implicit anchor comes from the invoker
+           (commandfor) or showPopover({ source }) — no per-menu
+           anchor-name rules needed. */
+        .menu-bar-menu:has(> [focusgroup~='menu']) {
+            position-area: block-end span-inline-end;
+            position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+        }
+    }
+
+    .menu-bar-item {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        inline-size: 100%;
+        padding: 0.35rem 0.5rem;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--color-text);
+        font-size: 0.9rem;
+        text-align: start;
+        cursor: pointer;
+    }
+
+    /* Hover and focus are one item (script focuses on hover), so both
+       wear the same highlight. */
+    .menu-bar-item:hover,
+    .menu-bar-item:focus-visible {
+        background: var(--color-selected-bg);
+        outline: none;
+    }
+
+    /* The fixed icon slot: labels align whether or not the item carries
+       one of the existing sprite icons. */
+    .menu-bar-item-icon {
+        display: inline-flex;
+        flex: none;
+        inline-size: 1rem;
+        block-size: 1rem;
+    }
+
+    .menu-bar-item-icon svg {
+        inline-size: 1rem;
+        block-size: 1rem;
+        fill: currentColor;
+    }
+
+    .menu-bar-menu hr {
+        border: none;
+        border-block-start: 1px solid var(--color-border);
+        margin: 0.25rem 0.5rem;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        /* A short fade/slide on open and close (menu guide: under
+           150 ms, opacity and a small translate only). display/overlay
+           with allow-discrete keep the popover rendered until the close
+           transition ends; transition-behavior is a separate declaration
+           so older browsers do not drop the whole transition. */
+        .menu-bar-menu {
+            opacity: 0;
+            translate: 0 -0.25rem;
+            transition: opacity, translate, display, overlay;
+            transition-duration: 0.15s;
+            transition-behavior: allow-discrete;
+        }
+
+        .menu-bar-menu:popover-open {
+            opacity: 1;
+            translate: 0 0;
+            transition-duration: 0.1s;
+
+            @starting-style {
+                opacity: 0;
+                translate: 0 -0.25rem;
+            }
+        }
+
+        /* Switching between open menubar menus is instant, as in native
+           menubars — the previewed menu must not fade in behind the one
+           that just closed. */
+        [role='menubar']:has(> [popover]:popover-open) > [popover] {
+            transition: none;
+        }
     }
 
     #univer-container {
@@ -465,7 +607,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #app-toolbar button {
+    #app-toolbar button,
+    .menu-bar-menu {
         transition: none;
     }
 }

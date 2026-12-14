@@ -274,6 +274,8 @@ export const CONFIG = Object.freeze({
     STATUS_SOLVER_INFEASIBLE:
         'Solver could not find a feasible solution — original values restored.',
     STATUS_SOLVER_RESTORED: 'Solver solution discarded — original values restored.',
+    /** A menu-bar Univer command threw instead of running. */
+    STATUS_MENU_COMMAND_FAILED: 'That menu command could not run — see the browser console.',
     /** Conditional formatting: the rules panel could not be opened. */
     STATUS_CF_OPEN_FAILED:
         'Conditional formatting could not open — see the browser console.',

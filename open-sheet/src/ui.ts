@@ -1,12 +1,14 @@
 /**
- * The app shell: toolbar, status line, the reset-confirmation dialog, and
- * the Solver dialog. Only the shell is ours — the spreadsheet grid itself
- * is rendered by Univer, so no Modern Web Guidance rule is applied inside it.
+ * The app shell: header (title, account, and the menu bar), status line,
+ * the reset-confirmation dialog, and the Solver dialog. Only the shell is
+ * ours — the spreadsheet grid itself is rendered by Univer, so no Modern
+ * Web Guidance rule is applied inside it.
  *
  * Applied guides (see the delivery disclosure):
- * - toolbar: role="toolbar", one tab stop via focusgroup with a roving-tabindex
- *   fallback, icon-only buttons keep their aria-label, action buttons have no
- *   aria-pressed, feedback goes to the status live region.
+ * - app-menus + menu: the Google Sheets-style menu bar (src/menu-bar.ts).
+ * - toolbar: the account area keeps role="toolbar", one tab stop via
+ *   focusgroup with a roving-tabindex fallback; feedback goes to the
+ *   status live region.
  * - dialog + light-dismiss-a-dialog: native <dialog> with closedby="any",
  *   autofocus on the safe action, returnValue read in the close listener,
  *   backdrop-click fallback where closedby is unsupported.
@@ -15,6 +17,8 @@
 
 import type { SignedInUser } from './auth';
 import { CONFIG } from './config';
+import { createMenuBar } from './menu-bar';
+import type { MenuShellAction } from './menu-bar';
 import type { SavedSolver } from './solver/saved';
 
 /** What the user chose when asked about unsaved changes before a destructive action: save a copy first, proceed without saving, or cancel. */
@@ -22,7 +26,7 @@ export type UnsavedChangesChoice = 'save' | 'discard' | 'cancel';
 
 export type ShellActions = {
     onExport: () => void;
-    /** The Reset toolbar button was clicked: the app decides whether the sheet has data worth asking about. */
+    /** File > New was chosen: the app decides whether the sheet has data worth asking about. */
     onResetRequest: () => void;
     /** The reset dialog closed with the user's choice (dismissal counts as Cancel). */
     onResetDecision: (decision: UnsavedChangesChoice) => void;
@@ -34,7 +38,7 @@ export type ShellActions = {
     onSignIn: () => void;
     /** The Sign out button was clicked. */
     onSignOut: () => void;
-    /** The Solver toolbar button was clicked. */
+    /** Tools > Solver was chosen. */
     onSolverOpen: () => void;
     /** Solve was requested with the dialog's current inputs. */
     onSolverSolve: (values: SolverFormValues, constraints: SolverConstraintInput[]) => void;
@@ -52,6 +56,16 @@ export type ShellActions = {
     onDeleteSavedSolver: (name: string) => void;
     /** The Solver dialog closed without a button deciding the outcome. */
     onSolverDialogClosed: () => void;
+    /**
+     * A menu item that runs a Univer command was chosen (Edit/View/
+     * Insert/Format menus). The App executes it through ICommandService;
+     * params ride along for the commands that need them (insert counts).
+     */
+    onMenuCommand: (commandId: string, params?: Record<string, unknown>) => void;
+    /** Data > Conditional formatting was chosen: open the rules panel. */
+    onConditionalFormattingOpen: () => void;
+    /** Help > About Open Sheet was chosen: show name + version in the status line. */
+    onAbout: () => void;
 };
 
 /** What the user wants the Solver to do with the objective cell. */
@@ -172,8 +186,13 @@ export type Shell = {
     closeSolverDialog: () => void;
 };
 
-/** All toolbar buttons carry one of these actions. */
-const TOOLBAR_ACTIONS = ['open', 'export', 'reset', 'solver', 'signin', 'signout'] as const;
+/**
+ * All account-toolbar buttons carry one of these actions. Open, Export,
+ * Reset, and Solver used to be toolbar buttons too; they live in the
+ * menu bar now (File > New/Open/Download, Tools > Solver), so their old
+ * data-action values are no longer handled here.
+ */
+const TOOLBAR_ACTIONS = ['signin', 'signout'] as const;
 type ToolbarAction = (typeof TOOLBAR_ACTIONS)[number];
 
 /**
@@ -181,7 +200,8 @@ type ToolbarAction = (typeof TOOLBAR_ACTIONS)[number];
  * Exported for unit tests: the check is pure (a list lookup), even though
  * the rest of this module is DOM-bound and covered by the Playwright
  * harness instead. Unknown actions (including removed ones like the old
- * 'format' button) are ignored by the delegated click listener.
+ * 'format', 'open', 'export', 'reset', and 'solver' buttons) are ignored
+ * by the delegated click listener.
  */
 export function isToolbarAction(value: string | null): value is ToolbarAction {
     return value !== null && (TOOLBAR_ACTIONS as readonly string[]).includes(value);
@@ -268,19 +288,10 @@ function installLightDismissFallback(dialog: HTMLDialogElement): void {
     });
 }
 
-/** Point every <use data-icon> in the shell at the bundled sprite file. */
-function wireSprite(spriteUrl: string): void {
-    for (const use of document.querySelectorAll<SVGUseElement>('use[data-icon]')) {
-        const icon = use.getAttribute('data-icon');
-        if (icon !== null) {
-            use.setAttribute('href', `${spriteUrl}#${icon}`);
-        }
-    }
-}
-
-/** Build the shell: wire the toolbar, status line, and reset dialog. */
+/** Build the shell: wire the menu bar, account toolbar, status line, and dialogs. */
 export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const toolbar = document.querySelector<HTMLElement>('#app-toolbar');
+    const menuBar = document.querySelector<HTMLElement>('#app-menu-bar');
     const workbookName = document.querySelector<HTMLElement>('#workbook-name');
     const status = document.querySelector<HTMLElement>('#status');
     const appVersion = document.querySelector<HTMLElement>('#app-version');
@@ -328,6 +339,7 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     const solverRestoreButton = document.querySelector<HTMLButtonElement>('#solver-restore');
     if (
         toolbar === null ||
+        menuBar === null ||
         workbookName === null ||
         status === null ||
         dialog === null ||
@@ -365,7 +377,7 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         solverCloseButton === null ||
         solverRestoreButton === null
     ) {
-        throw new Error('App shell markup is missing (toolbar, status, dialog, or account area).');
+        throw new Error('App shell markup is missing (menu bar, toolbar, status, dialog, or account area).');
     }
 
     // Whether Google's own button has rendered into the slot. The signed-out
@@ -625,7 +637,6 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         }
     }
 
-    wireSprite(spriteUrl);
     installFocusgroupFallback(toolbar);
     installLightDismissFallback(dialog);
     installLightDismissFallback(openDialog);
@@ -638,8 +649,37 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
     // validates at its boundary (a maxlength can be bypassed).
     solverSaveName.maxLength = CONFIG.SOLVER_MAX_SAVED_NAME_LENGTH;
 
-    // One delegated click listener for the whole toolbar (see the skill:
-    // event delegation, never a fresh listener per button).
+    // The menu bar: shell actions map onto the same handlers the old
+    // toolbar buttons called, so File > New still asks before discarding
+    // a sheet with data, File > Open still uses the hidden file input,
+    // and Tools > Solver opens the same dialog. Univer commands go to
+    // the App, which owns the Univer instance.
+    const onMenuShellAction = (action: MenuShellAction): void => {
+        if (action === 'new') {
+            // The app decides: a blank sheet resets at once, a sheet with
+            // data shows the save prompt first.
+            actions.onResetRequest();
+        } else if (action === 'open') {
+            fileInput.click();
+        } else if (action === 'download') {
+            actions.onExport();
+        } else if (action === 'solver') {
+            actions.onSolverOpen();
+        } else if (action === 'conditional-formatting') {
+            actions.onConditionalFormattingOpen();
+        } else if (action === 'about') {
+            actions.onAbout();
+        }
+    };
+    createMenuBar(menuBar, spriteUrl, {
+        onShellAction: onMenuShellAction,
+        onCommand: (commandId, params) => {
+            actions.onMenuCommand(commandId, params);
+        },
+    });
+
+    // One delegated click listener for the account toolbar (see the
+    // skill: event delegation, never a fresh listener per button).
     toolbar.addEventListener('click', (event) => {
         const button = (event.target as HTMLElement).closest('button');
         if (button === null) {
@@ -649,20 +689,10 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         if (!isToolbarAction(action)) {
             return;
         }
-        if (action === 'open') {
-            fileInput.click();
-        } else if (action === 'export') {
-            actions.onExport();
-        } else if (action === 'solver') {
-            actions.onSolverOpen();
-        } else if (action === 'signin') {
+        if (action === 'signin') {
             actions.onSignIn();
         } else if (action === 'signout') {
             actions.onSignOut();
-        } else if (action === 'reset') {
-            // The app decides: a blank sheet resets at once, a sheet with
-            // data shows the save prompt first.
-            actions.onResetRequest();
         }
     });
 

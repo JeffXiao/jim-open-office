@@ -124,9 +124,10 @@ try {
     check('column A starts at 88px', startWidth === 88, `got ${startWidth}`);
 
     // The A/B border: row header 46px + column A 88px = x 134; the
-    // column header row sits at y ~160 in this viewport.
+    // column header row sits at y ~183 in this viewport (the two-row
+    // header — title/account plus the menu bar — is 72px tall).
     const BORDER_X = 134;
-    const HEADER_Y = 160;
+    const HEADER_Y = 183;
 
     // Drag the border 100px right, in 10px steps, reading the width
     // while the mouse is still down. A live resize shows the width
@@ -180,8 +181,8 @@ try {
     );
 
     // A normal click still selects a cell — the live layer must not
-    // swallow ordinary pointer input. Clicking (300, 240) lands on C3
-    // in this viewport (probed: y=220 is C2, y=240 is C3); typing
+    // swallow ordinary pointer input. Clicking (300, 263) lands on C3
+    // in this viewport (probed: y=243 is C2, y=263 is C3); typing
     // there and reading it back proves selection and editing work.
     // This runs BEFORE the collapse test below: collapsing a column
     // to width 0 and then undoing leaves Univer's pointer-to-cell
@@ -190,7 +191,7 @@ try {
     // keeps the collapsed offsets, so clicks land one column off
     // until the page is reloaded), so the click check cannot run
     // after a collapse + Undo.
-    await page.mouse.click(300, 240);
+    await page.mouse.click(300, 263);
     await page.waitForTimeout(200);
     await page.keyboard.type('7');
     await page.keyboard.press('Enter');
@@ -203,14 +204,12 @@ try {
 
     // Dragging a ROW border must not touch column A: the live layer
     // only handles column drags, and a row drag is Univer's stock
-    // behaviour. The 1/2 row border is at y ~199 (header 27 + row 1
-    // ~19 + ...); use the row header's right edge area. Row 1 spans
-    // y ~180-199, row 2 ~199-218, so the 1/2 border is y ~199, x in
-    // the row header (x ~20).
+    // behaviour. Row 1 spans y ~203-222, row 2 ~222-241, so the 1/2
+    // border is y ~222, x in the row header (x ~20).
     const widthBeforeRowDrag = await colWidth(0);
-    await page.mouse.move(20, 199);
+    await page.mouse.move(20, 222);
     await page.mouse.down();
-    await page.mouse.move(20, 229, { steps: 6 });
+    await page.mouse.move(20, 252, { steps: 6 });
     await page.waitForTimeout(300);
     await page.mouse.up();
     await page.waitForTimeout(400);

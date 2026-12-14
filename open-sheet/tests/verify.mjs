@@ -41,6 +41,19 @@ async function waitForServer() {
     throw new Error('vite preview did not start in time');
 }
 
+
+/**
+ * Choose an item from the menu bar: click the top-level trigger, then
+ * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
+ * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ */
+async function clickMenuItem(page, menuId, itemId) {
+    await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
+    const menuItem = page.locator(`button[data-menu-item-id="${itemId}"]`);
+    await menuItem.waitFor({ state: 'visible', timeout: 5000 });
+    await menuItem.click();
+}
+
 async function cellRawValue(page, address) {
     return page.evaluate((addr) => {
         const cell = window.__aiOffice.inspectCell(addr);
@@ -270,19 +283,29 @@ async function main() {
                 statusAfterSignin,
             );
 
-            // The toolbar is Open / Export .xlsx / Reset / Solver /
-            // Sign in: autosave already saves, so there is no Save button.
-            // Conditional formatting moved out of the toolbar into the
-            // fill-color popup (see tests/verify-cf.mjs).
+            // The header is Google Sheets style: title + account on the
+            // first row, the menu bar (File…Help) on the second. The old
+            // Open / Export / Reset / Solver toolbar buttons live in the
+            // menus; the account toolbar keeps only Sign in/out. (The
+            // menu bar's own behaviour is checked in
+            // tests/verify-menu-bar.mjs.)
+            const menuLabels = await page
+                .locator('#app-menu-bar > button[data-menu-id]')
+                .evaluateAll((buttons) => buttons.map((button) => button.textContent.trim()));
+            check(
+                'menu bar has File, Edit, View, Insert, Format, Data, Tools, Help',
+                JSON.stringify(menuLabels) ===
+                    JSON.stringify(['File', 'Edit', 'View', 'Insert', 'Format', 'Data', 'Tools', 'Help']),
+                menuLabels.join(', '),
+            );
             const toolbarActions = await page
                 .locator('#app-toolbar button[data-action]')
                 .evaluateAll((buttons) =>
                     buttons.map((button) => button.getAttribute('data-action')),
                 );
             check(
-                'toolbar has Open, Export, Reset, Solver, Sign in — and no Save or Format button',
-                JSON.stringify(toolbarActions) ===
-                    JSON.stringify(['open', 'export', 'reset', 'solver', 'signin', 'signout']),
+                'account toolbar has only Sign in and Sign out',
+                JSON.stringify(toolbarActions) === JSON.stringify(['signin', 'signout']),
                 toolbarActions.join(', '),
             );
 
@@ -324,7 +347,7 @@ async function main() {
 
             // Export .xlsx and read it back with SheetJS.
             const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
-            await page.locator('[data-action="export"]').click();
+            await clickMenuItem(page, 'file', 'file-download');
             const download = await downloadPromise;
             const downloadPath = path.join(DIR, 'downloads', 'workbook.xlsx');
             fs.mkdirSync(path.dirname(downloadPath), { recursive: true });
@@ -349,9 +372,9 @@ async function main() {
                 `A1: ${JSON.stringify(a1Exported)}`,
             );
 
-            // Reset save prompt: with data, Reset asks Save / Don't save /
+            // File > New save prompt: with data, New asks Save / Don't save /
             // Cancel; on a blank sheet it resets at once with no dialog.
-            await page.locator('[data-action="reset"]').click();
+            await clickMenuItem(page, 'file', 'file-new');
             await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
             check('reset dialog opens on a sheet with data (native <dialog>)', true);
             const resetButtons = await page.locator('#reset-dialog button').allTextContents();
@@ -371,7 +394,7 @@ async function main() {
                 `observed A1: ${JSON.stringify(a1AfterCancel)}`,
             );
             // Don't save: resets without downloading anything.
-            await page.locator('[data-action="reset"]').click();
+            await clickMenuItem(page, 'file', 'file-new');
             await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
             await page.locator('#reset-dialog button[value="discard"]').click();
             await page.locator('#reset-dialog').waitFor({ state: 'hidden', timeout: 5000 });
@@ -396,7 +419,7 @@ async function main() {
                 window.__aiOffice.setCell('A1', 7);
             });
             const saveDownloadPromise = page.waitForEvent('download', { timeout: 15000 });
-            await page.locator('[data-action="reset"]').click();
+            await clickMenuItem(page, 'file', 'file-new');
             await page.locator('#reset-dialog').waitFor({ state: 'visible', timeout: 5000 });
             await page.locator('#reset-dialog button[value="save"]').click();
             const saveDownload = await saveDownloadPromise;
@@ -428,7 +451,7 @@ async function main() {
                 `observed A1: ${JSON.stringify(a1AfterSave)}`,
             );
             // Reset on a blank sheet: no dialog at all, it just resets.
-            await page.locator('[data-action="reset"]').click();
+            await clickMenuItem(page, 'file', 'file-new');
             await page.waitForTimeout(500);
             check(
                 'reset on a blank sheet shows no dialog',

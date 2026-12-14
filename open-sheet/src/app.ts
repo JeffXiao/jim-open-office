@@ -22,6 +22,7 @@ import {
 import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditional-formatting-ui/locale/en-US';
 import { IMenuManagerService, RibbonInsertGroup } from '@univerjs/ui';
 import type { IMenuItem } from '@univerjs/ui';
+import { ICommandService } from '@univerjs/core';
 import type { ICellData, IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
@@ -89,6 +90,15 @@ export type AiOfficeDebugHandle = {
         background: string;
         /** Font color as stored (null when none) — for the harness's text-color check. */
         color: string | null;
+        /** Text style flags — for the menu-bar harness's Format checks. */
+        style: { bold: boolean; italic: boolean; underline: boolean; strikethrough: boolean };
+    } | null;
+    /** Make a cell/range the active selection — menu commands act on it. */
+    selectCell: (address: string) => void;
+    /** Freeze + gridlines state of Sheet1 — for the menu-bar harness's View checks. */
+    getSheetState: () => {
+        freeze: { startRow: number; startColumn: number; xSplit: number; ySplit: number };
+        showGridlines: boolean | null;
     } | null;
     listSheets: () => string[];
     /** Width of a column in px (null when there is no sheet) — for the live-resize harness. */
@@ -376,6 +386,18 @@ export class App {
             onSolverDialogClosed: () => {
                 this.handleSolverDialogClosed();
             },
+            onMenuCommand: (commandId, params) => {
+                void this.executeMenuCommand(commandId, params);
+            },
+            onConditionalFormattingOpen: () => {
+                void this.handleConditionalFormattingOpen();
+            },
+            onAbout: () => {
+                // Help > About: name and version in the status line (the
+                // footer carries the version too, but About should answer
+                // where the user clicked).
+                this.setStatus(`Open Sheet — Jim Open Office · v${CONFIG.APP_VERSION}`);
+            },
         });
 
         // Restore the signed-in identity for this tab, if it is still valid.
@@ -640,6 +662,33 @@ export class App {
     }
 
     /** Open the conditional-formatting rules panel for the current selection. */
+    /**
+     * Run a Univer command chosen from the menu bar (Edit/View/Insert/
+     * Format). The command ids and params come from the static menu
+     * model (src/menu-bar.ts), never from user input, so there is no
+     * injection surface here. A command that legitimately does nothing
+     * (Undo with an empty history, Paste with an empty clipboard)
+     * resolves false and stays silent; only a thrown error is reported,
+     * in the status line and the console.
+     */
+    private async executeMenuCommand(
+        commandId: string,
+        params?: Record<string, unknown>,
+    ): Promise<void> {
+        if (this.#univer === null) {
+            return;
+        }
+        try {
+            await this.#univer
+                .__getInjector()
+                .get(ICommandService)
+                .executeCommand(commandId, params);
+        } catch (error) {
+            console.error(`Menu command ${commandId} failed.`, error);
+            this.setStatus(CONFIG.STATUS_MENU_COMMAND_FAILED);
+        }
+    }
+
     private async handleConditionalFormattingOpen(): Promise<void> {
         if (this.#univerAPI === null) {
             return;
@@ -1207,6 +1256,9 @@ export class App {
                     return null;
                 }
                 const range = sheet.getRange(address);
+                // IStyleData flags are BooleanNumber (1 = on); underline
+                // and strikethrough nest theirs under .s.
+                const styleData = range.getCellStyleData();
                 return {
                     value: range.getValue(),
                     rawValue: range.getRawValue(),
@@ -1214,6 +1266,37 @@ export class App {
                     displayValue: range.getDisplayValue(),
                     background: range.getBackground(),
                     color: range.getCellStyle()?.color?.rgb ?? null,
+                    style: {
+                        bold: styleData?.bl === 1,
+                        italic: styleData?.it === 1,
+                        underline: styleData?.ul?.s === 1,
+                        strikethrough: styleData?.st?.s === 1,
+                    },
+                };
+            },
+            selectCell: (address) => {
+                const sheet = this.#workbook?.getSheetByName(CONFIG.SHEET_NAME);
+                if (sheet !== null && sheet !== undefined) {
+                    sheet.setActiveRange(sheet.getRange(address));
+                }
+            },
+            getSheetState: () => {
+                const sheet = this.#workbook?.getSheetByName(CONFIG.SHEET_NAME);
+                if (sheet === null || sheet === undefined || this.#workbook === null) {
+                    return null;
+                }
+                // Gridlines live on the worksheet snapshot (BooleanNumber);
+                // the facade has no direct getter, so read the saved form.
+                const snapshot = this.#workbook.save();
+                const sheetSnapshot = Object.values(snapshot.sheets).find(
+                    (candidate) => candidate.name === CONFIG.SHEET_NAME,
+                );
+                return {
+                    freeze: sheet.getFreeze(),
+                    showGridlines:
+                        sheetSnapshot?.showGridlines === undefined
+                            ? null
+                            : sheetSnapshot.showGridlines === 1,
                 };
             },
             listSheets: () =>

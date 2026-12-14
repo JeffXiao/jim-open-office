@@ -81,6 +81,19 @@ function check(name, ok, detail = '') {
     console.log(`${ok ? '  ok' : 'FAIL'}  ${name}${detail === '' ? '' : ` — ${detail}`}`);
 }
 
+
+/**
+ * Choose an item from the menu bar: click the top-level trigger, then
+ * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
+ * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ */
+async function clickMenuItem(page, menuId, itemId) {
+    await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
+    const menuItem = page.locator(`button[data-menu-item-id="${itemId}"]`);
+    await menuItem.waitFor({ state: 'visible', timeout: 5000 });
+    await menuItem.click();
+}
+
 /** Serve dist-solver under the Pages base path. */
 function serve() {
     return new Promise((resolve) => {
@@ -221,7 +234,7 @@ try {
      * target column, type the value, Enter to commit.
      */
     async function editCellByKeyboard(columnSteps, value, address, expected) {
-        await page.mouse.click(77, 177);
+        await page.mouse.click(77, 200);
         for (let i = 0; i < columnSteps; i++) {
             await page.keyboard.press('ArrowRight');
         }
@@ -254,7 +267,7 @@ try {
     check('problem 1 objective formula computes (B1 = 0)', (await inspect('B1'))?.rawValue === 0);
     check('problem 1 constraint side computes (C1 = 0)', (await inspect('C1'))?.rawValue === 0);
 
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check('Solver dialog opens', true);
 
@@ -322,7 +335,7 @@ try {
     );
 
     // ---- The dialog reopens prefilled with the last-used parameters. ----
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
         'dialog reopens prefilled (objective, changing, constraint)',
@@ -361,7 +374,7 @@ try {
     // ---- A solve that starts at the optimum shows the "already optimal" note. ----
     // A1 = A2 = 0.5 is already problem 1's optimum, so re-solving it
     // barely improves the objective and the outcome line says so.
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-solve').click();
     const resultsOptimum = await waitForResults(60000);
@@ -378,7 +391,7 @@ try {
     await clickKeepSolution();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
     // Reopening for a new solve clears the outcome line.
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
         '"already optimal" note is gone when the dialog reopens',
@@ -393,7 +406,7 @@ try {
     // on close, not just when a solve starts. Both close paths are
     // covered: Esc, then the Close button. A constraint typed into the
     // edit row but not yet added must survive too, as a list entry.
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await fillSolverForm({ objective: 'C1', goal: 'max', changing: 'A1' });
     await page.locator('#solver-constraint-left').fill('A1');
@@ -401,7 +414,7 @@ try {
     await page.locator('#solver-constraint-right').fill('0.9');
     await page.keyboard.press('Escape');
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const constraintsAfterEsc = (await page.locator('#solver-constraints').textContent()) ?? '';
     check(
@@ -414,7 +427,7 @@ try {
     );
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const constraintsAfterClose = (await page.locator('#solver-constraints').textContent()) ?? '';
     check(
@@ -446,7 +459,11 @@ try {
         null,
         { timeout: 15000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    // Let Univer finish grabbing focus for the sheet: a menu opened in
+    // that first beat closes again when focus lands in the grid (the
+    // menubar closes on outside focus, per the app-menus guide).
+    await page.waitForTimeout(1000);
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const constraintsAfterReload = (await page.locator('#solver-constraints').textContent()) ?? '';
     check(
@@ -463,7 +480,7 @@ try {
     // and open the downloaded file: the dialog must prefill from it —
     // the full export → re-import round-trip.
     const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
-    await page.locator('[data-action="export"]').click();
+    await clickMenuItem(page, 'file', 'file-download');
     const download = await downloadPromise;
     fs.mkdirSync(path.dirname(paramsExportPath), { recursive: true });
     await download.saveAs(paramsExportPath);
@@ -488,7 +505,7 @@ try {
             exportedNames.get('solver_opt')?.Hidden === true,
         JSON.stringify([...exportedNames.entries()].map(([name, entry]) => [name, entry.Ref])),
     );
-    await page.locator('[data-action="open"]').click();
+    await clickMenuItem(page, 'file', 'file-open');
     await page.locator('#open-file-input').setInputFiles(paramsExportPath);
     await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#open-dialog button[value="discard"]').click();
@@ -497,7 +514,7 @@ try {
         null,
         { timeout: 15000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const constraintsAfterReimport = (await page.locator('#solver-constraints').textContent()) ?? '';
     check(
@@ -551,7 +568,7 @@ try {
         `C1 = ${c1Start}`,
     );
 
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await fillSolverForm({ objective: 'B1', goal: 'max', changing: 'A1:A19' });
     // Replace the problem-1 constraint with problem 2's three constraints.
@@ -592,13 +609,13 @@ try {
     // cannot see — and reopening shows the idle form. (If the close
     // lands after setup instead, the normal cancel path applies; the
     // assertions below hold either way.)
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-solve').click();
     await page.locator('#solver-close').click();
     // Longer than the setup takes, so it has resolved either way.
     await page.waitForTimeout(1500);
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
         'reopening after closing mid-setup shows Solve enabled (no invisible run)',
@@ -615,7 +632,7 @@ try {
     check('closing mid-setup leaves the original values (0.05)', setupAbandoned);
 
     // ---- Solve problem 2 for real. ----
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-solve').click();
     // While a run is active the Solve button stays disabled — and even
@@ -738,7 +755,7 @@ try {
         `C1 = ${c1Start3}`,
     );
 
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await fillSolverForm({ objective: 'B1', goal: 'max', changing: 'A1:A19' });
     const constraints3 = (await page.locator('#solver-constraints').textContent()) ?? '';
@@ -827,7 +844,7 @@ try {
         null,
         { timeout: 5000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await fillSolverForm({ objective: 'B1', goal: 'max', changing: 'A1:A2' });
     // Replace problem 3's three constraints with problem 4's.
@@ -893,7 +910,7 @@ try {
     // lands, which is the pre-solve value, not a trial.)
     await setCell('A1', 0.7);
     await setCell('A2', 0.7);
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-solve').click();
     const results4b = await waitForResults(60000);
@@ -935,7 +952,7 @@ try {
         null,
         { timeout: 5000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await fillSolverForm({ objective: 'B1', goal: 'min', changing: 'A1:A2' });
     // Replace problem 2's three constraints with problem 1's one.
@@ -960,7 +977,7 @@ try {
     check('status reports the restore', statusAfterRestore.includes('restored'), statusAfterRestore);
 
     // ---- Invalid input shows an error instead of solving. ----
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#solver-objective').fill('');
     await page.locator('#solver-solve').click();
@@ -1078,7 +1095,7 @@ try {
     // See verify-import.mjs: SheetJS 0.20.x's ESM build never wires
     // Node's fs into writeFile, so write the buffer directly.
     fs.writeFileSync(fixturePath, XLSX.write(fixture, { type: 'buffer', bookType: 'xlsx' }));
-    await page.locator('[data-action="open"]').click();
+    await clickMenuItem(page, 'file', 'file-open');
     await page.locator('#open-file-input').setInputFiles(fixturePath);
     await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
     await page.locator('#open-dialog button[value="discard"]').click();
@@ -1087,7 +1104,7 @@ try {
         null,
         { timeout: 15000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
         'imported Solver model prefills the dialog (objective, goal, changing)',
@@ -1173,7 +1190,7 @@ try {
             }
             return { weights, objective: (await inspect('BM60'))?.rawValue };
         };
-        await page.locator('[data-action="open"]').click();
+        await clickMenuItem(page, 'file', 'file-open');
         await page.locator('#open-file-input').setInputFiles(keep19FixturePath);
         await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
         await page.locator('#open-dialog button[value="discard"]').click();
@@ -1182,7 +1199,7 @@ try {
             null,
             { timeout: 15000 },
         );
-        await page.locator('[data-action="solver"]').click();
+        await clickMenuItem(page, 'tools', 'tools-solver');
         await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
         check(
             'imported 19-var problem prefills the dialog (BM60 / BM31:BM49)',
@@ -1232,7 +1249,7 @@ try {
     // ---- Saved Solver models: save, load, delete, persist. ----
     // The dialog opens prefilled with the imported 19-var model; save it
     // under the name from the request, then prove the menu loads it back.
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     check(
         'saved-model rows are present in the Solver dialog',
@@ -1338,7 +1355,7 @@ try {
     // Close and reopen: the menu still lists both models, reset to the placeholder.
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const optionsAfterReopen = await page.locator('#solver-saved-select option').allTextContents();
     check(
@@ -1382,7 +1399,7 @@ try {
         null,
         { timeout: 15000 },
     );
-    await page.locator('[data-action="solver"]').click();
+    await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const optionsAfterReload = await page.locator('#solver-saved-select option').allTextContents();
     check(
