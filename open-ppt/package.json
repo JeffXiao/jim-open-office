@@ -1,0 +1,25 @@
+{
+  "name": "open-ppt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify": "node tests/verify.mjs"
+  },
+  "dependencies": {
+    "ooxml-core": "2.19.0",
+    "pptx-vanilla-viewer": "4.14.1"
+  },
+  "devDependencies": {
+    "playwright": "1.57.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vitest": "5.1.1"
+  },
+  "description": "OpenPPT \u2014 web-based presentation editor compatible with Microsoft PowerPoint .pptx files"
+}

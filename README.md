@@ -1,6 +1,6 @@
 # Jim Open Office
 
-A small open office suite, built with Univer (Apache-2.0). Published with
+A small open office suite, built with Univer and pptx-viewer (Apache-2.0). Published with
 GitHub Pages at https://jeffxiao.github.io/jim-open-office/.
 
 ## Apps
@@ -8,6 +8,7 @@ GitHub Pages at https://jeffxiao.github.io/jim-open-office/.
 | App | Folder | Live |
 | --- | --- | --- |
 | Open Sheet (spreadsheet) | `open-sheet/` | https://jeffxiao.github.io/jim-open-office/open-sheet/ |
+| OpenPPT (presentations) | `open-ppt/` | https://jeffxiao.github.io/jim-open-office/open-ppt/ |
 | Open Word (word processor) | `open-word/` (not built yet) | — |
 
 The site root is a small landing page (`index.html`) linking to the apps.
@@ -16,19 +17,22 @@ The site root is a small landing page (`index.html`) linking to the apps.
 
 - `open-sheet/` — the Univer Sheets app (Vite + TypeScript). Its own
   README lives inside that folder.
-- `.github/workflows/deploy.yml` — builds `open-sheet/`, then assembles the
-  Pages artifact: the landing page at the root and the built sheet under
-  `open-sheet/`.
+- `open-ppt/` — OpenPPT, the PowerPoint-compatible presentation app
+  (Vite + TypeScript, pptx-viewer engine). Its own README lives inside
+  that folder.
+- `.github/workflows/deploy.yml` — builds `open-sheet/` and `open-ppt/`,
+  then assembles the Pages artifact: the landing page at the root, the
+  built sheet under `open-sheet/`, and OpenPPT under `open-ppt/`.
 
 ## Develop
 
 ```sh
-cd open-sheet
+cd open-sheet   # or: cd open-ppt
 npm ci
 npm run dev
 ```
 
 ## Deploy
 
-Push to `main`. The workflow builds the sheet and deploys to GitHub Pages
+Push to `main`. The workflow builds both apps and deploys to GitHub Pages
 (GitHub Actions source).

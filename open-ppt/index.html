@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="OpenPPT — a web-based presentation editor compatible with Microsoft PowerPoint .pptx files. Files stay on your device."
+    />
+    <title>OpenPPT — Jim Open Office</title>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <h1>OpenPPT</h1>
+        <p>Jim Open Office · <span id="deck-name">Untitled presentation.pptx</span></p>
+      </div>
+      <nav class="app-actions" aria-label="OpenPPT actions">
+        <button type="button" data-action="new">
+          <svg aria-hidden="true"><use data-icon="new"></use></svg>
+          New
+        </button>
+        <button type="button" data-action="open">
+          <svg aria-hidden="true"><use data-icon="open"></use></svg>
+          Open
+        </button>
+        <button type="button" data-action="download">
+          <svg aria-hidden="true"><use data-icon="download"></use></svg>
+          Download .pptx
+        </button>
+        <button type="button" data-action="present" class="primary">
+          <svg aria-hidden="true"><use data-icon="present"></use></svg>
+          Present
+        </button>
+      </nav>
+      <input
+        type="file"
+        id="open-file-input"
+        class="hidden"
+        aria-hidden="true"
+        tabindex="-1"
+      />
+    </header>
+
+    <main id="viewer-host" aria-label="OpenPPT presentation editor"></main>
+
+    <footer class="app-footer">
+      <p id="status" role="status">Loading OpenPPT…</p>
+      <p class="privacy-note">Local only — presentations are not uploaded.</p>
+    </footer>
+
+    <dialog id="replace-dialog" closedby="any" aria-labelledby="replace-title">
+      <h2 id="replace-title">Replace the current presentation?</h2>
+      <p>
+        <span id="replace-file-name"></span> has unsaved changes. Save a copy
+        first, or those edits will be lost.
+      </p>
+      <form method="dialog">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="discard">Don't save</button>
+        <button type="submit" value="save" class="primary">Save a copy</button>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
