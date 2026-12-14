@@ -148,9 +148,19 @@ export type AiOfficeDebugHandle = {
  * factories carry the observables (value$, disabled$, hidden$) and the
  * selection dropdowns (freeze choices, zoom percentages, data-bar and
  * icon-set presets) that a hand-rolled button would have to duplicate
- * and keep in sync with Univer's state. The same item id living under
- * two positions is already how Univer's context menu reuses ribbon
- * items, so the merge is a supported shape, not a hack.
+ * and keep in sync with Univer's state.
+ *
+ * Why each curated copy gets a NEW item id (commandId keeps the real
+ * command): the simple ribbon flattens every tab's groups into one
+ * row, so at wide windows (~1640px+, when nothing collapses into the
+ * overflow) the original Insert/Data/View copies render next to our
+ * curated copies. Univer 1.5.2 keys its single open-toolbar-dropdown
+ * state by item id, so two visible copies sharing an id fight over
+ * that state and the dropdown never opens (Jeff's wide-window bug,
+ * reproduced 2026-12-14: popup absent at 1680/1920/2560px, fine at
+ * <=1600px where the originals are still collapsed). A distinct id
+ * with commandId pointing at the original command is Univer's own
+ * documented shape for reusing a command under two menu items.
  *
  * Why the layout group: it is the last group that stays visible at
  * ordinary window widths. The number group (the wide "General"
@@ -200,6 +210,145 @@ export type ToolbarSheetsSchema = Record<
     string,
     Record<string, Record<string, ToolbarSchemaNode | undefined>>
 >;
+
+/**
+ * The subset of a Univer menu item curation rewrites. Everything else
+ * (icon, tooltip, observables, params, type) passes through untouched
+ * by spreading the factory's item, so plugin state stays authoritative.
+ */
+export type CuratedToolbarItem = {
+    id: string;
+    commandId?: string;
+    selections?: unknown;
+    [key: string]: unknown;
+};
+
+/** One dropdown option of a selector item (the subset curation reads). */
+export type CuratedToolbarOption = {
+    id?: string;
+    label?: unknown;
+    value?: string | number;
+    params?: unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * Data-bar colour presets offered in the curated dropdown. Univer's
+ * own dropdown has a single row labelled just "Data Bar" which applies
+ * the default orange preset — it works, but reads as a dead/empty
+ * option because nothing says clicking it applies anything (Jeff,
+ * 2026-12-14). Naming the colours makes every row's effect obvious,
+ * and the extra colours are the choice Google Sheets offers. Colours
+ * are static literals (never user input), so no validation surface is
+ * added; the rest of each preset's params are copied from Univer's
+ * own default option so min/max/gradient semantics stay the plugin's.
+ */
+export const DATA_BAR_PRESETS: readonly {
+    label: string;
+    value: string;
+    positiveColor: string;
+    nativeColor: string;
+}[] = [
+    // First entry matches Univer's default (main-button) colours.
+    { label: 'Orange data bar', value: 'open-sheet.data-bar.orange', positiveColor: '#ffbe38', nativeColor: '#abd91a' },
+    { label: 'Blue data bar', value: 'open-sheet.data-bar.blue', positiveColor: '#5b9bd5', nativeColor: '#f8696b' },
+    { label: 'Green data bar', value: 'open-sheet.data-bar.green', positiveColor: '#63be7b', nativeColor: '#f8696b' },
+    { label: 'Purple data bar', value: 'open-sheet.data-bar.purple', positiveColor: '#a371f7', nativeColor: '#f8696b' },
+];
+
+/**
+ * Clearer names for Univer's icon-set preset rows. "Rank / Shape /
+ * Direction" are category names that do not say what appears in the
+ * cell; each row actually applies a concrete icon style, so the label
+ * now names that style first and keeps Univer's category in brackets.
+ * Keyed by the plugin's locale keys so a renamed key simply leaves
+ * the original label in place instead of breaking the dropdown.
+ */
+export const ICON_SET_PRESET_LABELS: Record<string, string> = {
+    'sheets-conditional-formatting-ui.iconSet.rank': 'Stars (rank)',
+    'sheets-conditional-formatting-ui.iconSet.shape': 'Traffic lights (shape)',
+    'sheets-conditional-formatting-ui.iconSet.direction': 'Arrows (direction)',
+};
+
+/**
+ * Rewrite one factory-produced item for its curated toolbar copy:
+ * unique id (see curateSimpleToolbar for the wide-window dropdown
+ * bug), commandId preserved, and — for Data Bar / Icon Set — dropdown
+ * rows that say what they apply. Pure and defensive: any shape it
+ * does not recognise passes through with only the id/commandId
+ * rewrite, so a future Univer change degrades to the old behaviour
+ * instead of breaking the toolbar. The factory's item and options
+ * are never mutated (the original copy elsewhere in the row shares
+ * those objects).
+ */
+export function curatedToolbarItem(originalId: string, item: unknown): unknown {
+    if (typeof item !== 'object' || item === null) {
+        return item;
+    }
+    const source = item as CuratedToolbarItem;
+    const curated: CuratedToolbarItem = {
+        ...source,
+        id: `open-sheet.toolbar.${originalId}`,
+        // Main-button clicks execute commandId ?? id; without this the
+        // unique id would be sent as a command and silently do nothing.
+        commandId: source.commandId ?? originalId,
+    };
+    if (Array.isArray(source.selections)) {
+        const options = source.selections as CuratedToolbarOption[];
+        if (originalId === 'sheet.command.add-data-bar-conditional-rule') {
+            curated.selections = dataBarPresetOptions(options);
+        } else if (originalId === 'sheet.command.add-icon-set-conditional-rule') {
+            curated.selections = options.map((option) =>
+                typeof option.label === 'string' &&
+                ICON_SET_PRESET_LABELS[option.label] !== undefined
+                    ? { ...option, label: ICON_SET_PRESET_LABELS[option.label] }
+                    : option,
+            );
+        }
+    }
+    return curated;
+}
+
+/**
+ * Expand Univer's single "Data Bar" preset row into named colour
+ * presets, keeping its Create/Clear rows (the ones carrying their own
+ * command ids) after them. The preset row is recognised as the option
+ * with no id of its own — it executes through the item's
+ * selectionsCommandId with its params. If that shape is not found,
+ * the options pass through unchanged.
+ */
+export function dataBarPresetOptions(
+    options: CuratedToolbarOption[],
+): CuratedToolbarOption[] {
+    const presetIndex = options.findIndex((option) => option.id === undefined);
+    const preset = presetIndex >= 0 ? options[presetIndex] : undefined;
+    if (
+        preset === undefined ||
+        typeof preset.params !== 'object' ||
+        preset.params === null
+    ) {
+        return options;
+    }
+    const baseParams = preset.params as Record<string, unknown>;
+    const presets = DATA_BAR_PRESETS.map((colour) => ({
+        ...preset,
+        label: colour.label,
+        // Distinct values: the dropdown marks the row matching the
+        // item's current value, and Univer's preset and Clear rows
+        // share one value, which made the checkmark ambiguous.
+        value: colour.value,
+        params: {
+            ...baseParams,
+            positiveColor: colour.positiveColor,
+            nativeColor: colour.nativeColor,
+        },
+    }));
+    return [
+        ...options.slice(0, presetIndex),
+        ...presets,
+        ...options.slice(presetIndex + 1),
+    ];
+}
 
 /**
  * Build the layout-group merge for the curated toolbar icons from the
@@ -261,19 +410,27 @@ export function curatedToolbarLayout(
             order,
             menuItemFactory: (accessor: unknown) => {
                 try {
-                    return factory(accessor);
+                    return curatedToolbarItem(id, factory(accessor));
                 } catch {
                     // The toolbar first renders before the first workbook
                     // exists, and some factories read plugin services
                     // (the conditional-formatting one reads the sheets
                     // selection service) that register only with that
                     // workbook. Throwing here breaks the toolbar's first
-                    // render; a disabled placeholder with the same id
-                    // keeps the row intact, and the re-render after the
-                    // workbook opens calls the factory again and gets
-                    // the real item (verified against the served build:
-                    // the harness clicks every curated icon).
-                    return { id, title: id, disabled: true };
+                    // render; a disabled placeholder keeps the row
+                    // intact, and the re-render after the workbook opens
+                    // calls the factory again and gets the real item
+                    // (verified against the served build: the harness
+                    // clicks every curated icon). The placeholder carries
+                    // the same unique id + commandId as the real curated
+                    // item so it can never share dropdown state with the
+                    // original copy either.
+                    return {
+                        id: `open-sheet.toolbar.${id}`,
+                        commandId: id,
+                        title: id,
+                        disabled: true,
+                    };
                 }
             },
         };
@@ -302,6 +459,17 @@ export const TOOLBAR_HIDDEN_MENU_CONFIG: Record<string, { hidden: boolean }> = {
     'sheet.command.set-range-font-decrease': { hidden: true },
     'sheet.command.set-text-wrap': { hidden: true },
     'sheet.command.set-vertical-text-align': { hidden: true },
+    // The original Insert/Data/View copies of the curated icons. The
+    // simple ribbon flattens all tabs into one row, so at wide windows
+    // these render as duplicates beside the curated copies (and, before
+    // the unique-id fix, broke their dropdowns). Menu config is keyed
+    // by item id, and the curated copies now carry unique ids, so
+    // hiding the original ids removes only the duplicates. Their
+    // commands stay reachable from the curated icons and our menu bar.
+    'sheet.operation.open.conditional.formatting.panel': { hidden: true },
+    'sheet.command.add-data-bar-conditional-rule': { hidden: true },
+    'sheet.command.add-icon-set-conditional-rule': { hidden: true },
+    'sheet.toolbar.sheet-frozen': { hidden: true },
 };
 
 /**

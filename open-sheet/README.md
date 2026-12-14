@@ -59,7 +59,12 @@ integrity hash when installing dependencies.
   submenus — Paste special, Font, colour swatches, Borders, alignment,
   wrap, rotation, merge, Number format, Zoom, Function by category), and
   the frequent icons (conditional formatting, data bars, icon sets,
-  freeze) sit on the toolbar row alongside the Home defaults. A few
+  freeze) sit on the toolbar row alongside the Home defaults. The
+  Data Bar dropdown offers named colour presets (orange/blue/green/
+  purple) and the Icon Set dropdown named styles (stars/traffic
+  lights/arrows); both dropdowns work at any window width, including
+  wide windows where the original ribbon copies would otherwise
+  duplicate the curated icons. A few
   low-frequency defaults (Clear formatting, Shrink to fit, Text rotate,
   Increase/Decrease font size, Text wrap, Vertical align) are menu-only
   to make room. Original header icons keep their meaning. (Data > Split

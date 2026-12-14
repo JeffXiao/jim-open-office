@@ -1304,6 +1304,71 @@ try {
         sheetsAfterNew.join(', '),
     );
 
+    // ---- Wide window: curated dropdowns still open (Jeff, 2026-12-14).
+    // At >=~1640px the original Insert/Data/View copies uncollapse next
+    // to the curated ones; shared item ids broke Univer's dropdown
+    // state and the Data Bar / Icon Set popups never opened. The
+    // curated copies now carry unique ids and the originals are
+    // hidden, so both dropdowns open and every preset row applies.
+    await setCell('A1', 60);
+    await setCell('A2', 15);
+    await setCell('A3', 10);
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.waitForTimeout(800);
+    await selectCell('A1:A3');
+    const wideRulesBefore = await page.evaluate(() => window.__aiOffice.listCfRules().length);
+    await toolbarButton('Data Bar More').click();
+    await page.waitForTimeout(600);
+    const wideDataBarRows = await page.evaluate(() =>
+        [...document.querySelectorAll('body *')]
+            .filter((el) => el.children.length === 0 && el.getBoundingClientRect().width > 0)
+            .map((el) => el.textContent.trim()),
+    );
+    check(
+        'wide window Data Bar dropdown opens with colour presets',
+        ['Orange data bar', 'Blue data bar', 'Green data bar', 'Purple data bar'].every(
+            (label) => wideDataBarRows.includes(label),
+        ),
+    );
+    await page.getByText('Blue data bar', { exact: true }).last().click();
+    await page.waitForTimeout(600);
+    const wideRules = await page.evaluate(() => window.__aiOffice.listCfRules());
+    check(
+        'wide window Blue preset applies a blue data-bar rule',
+        wideRules.length === wideRulesBefore + 1 &&
+            JSON.stringify(wideRules).includes('#5b9bd5'),
+    );
+    await selectCell('A1:A3');
+    await toolbarButton('Icon Set More').click();
+    await page.waitForTimeout(600);
+    const wideIconRows = await page.evaluate(() =>
+        [...document.querySelectorAll('body *')]
+            .filter((el) => el.children.length === 0 && el.getBoundingClientRect().width > 0)
+            .map((el) => el.textContent.trim()),
+    );
+    check(
+        'wide window Icon Set dropdown opens with style presets',
+        ['Stars (rank)', 'Traffic lights (shape)', 'Arrows (direction)'].every((label) =>
+            wideIconRows.includes(label),
+        ),
+    );
+    await page.getByText('Arrows (direction)', { exact: true }).last().click();
+    await page.waitForTimeout(600);
+    check(
+        'wide window Arrows preset applies an icon-set rule',
+        (await page.evaluate(() => window.__aiOffice.listCfRules().length)) ===
+            wideRulesBefore + 2,
+    );
+    // No duplicate originals beside the curated icons at wide width.
+    const wideDataBarButtons = await page.evaluate(
+        () =>
+            [...document.querySelectorAll('button[aria-label="Data Bar"]')].filter((b) => {
+                const r = b.getBoundingClientRect();
+                return r.width > 0 && r.y < 130 && r.x >= 0;
+            }).length,
+    );
+    check('wide window shows one Data Bar icon (originals hidden)', wideDataBarButtons === 1, String(wideDataBarButtons));
+
     check('no page errors or failed requests', errors.length === 0, errors.join('; '));
 } finally {
     await browser?.close();
