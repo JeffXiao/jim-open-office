@@ -26,6 +26,7 @@ jobs:
           cache-dependency-path: |
             open-sheet/package-lock.json
             open-ppt/package-lock.json
+            open-word/package-lock.json
       - run: npm ci
         working-directory: open-sheet
       - run: npm run build
@@ -34,11 +35,16 @@ jobs:
         working-directory: open-ppt
       - run: npm run build
         working-directory: open-ppt
+      - run: npm ci --legacy-peer-deps
+        working-directory: open-word
+      - run: npm run build
+        working-directory: open-word
       - name: Assemble Pages site
         run: |
-          mkdir -p _site/open-sheet _site/open-ppt
+          mkdir -p _site/open-sheet _site/open-ppt _site/open-word
           cp -r open-sheet/dist/* _site/open-sheet/
           cp -r open-ppt/dist/* _site/open-ppt/
+          cp -r open-word/dist/* _site/open-word/
           cp index.html _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
