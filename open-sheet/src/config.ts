@@ -251,6 +251,14 @@ export const CONFIG = Object.freeze({
     GIS_WAIT_TIMEOUT_MS: 5000,
     /** Poll interval while waiting for the Google sign-in script, in ms. */
     GIS_POLL_INTERVAL_MS: 100,
+    /**
+     * Format > Number format builds one value object per selected cell
+     * (Univer's command takes explicit cells, not "the selection"), so
+     * the selection is capped: over this many cells the menu refuses
+     * with a status message instead of hanging the tab building
+     * millions of objects for a whole-sheet selection.
+     */
+    NUMBER_FORMAT_MAX_CELLS: 100000,
     /** Status messages. */
     STATUS_LOADING: 'Loading…',
     STATUS_READY: 'Ready — blank workbook.',
@@ -279,4 +287,7 @@ export const CONFIG = Object.freeze({
     /** Conditional formatting: the rules panel could not be opened. */
     STATUS_CF_OPEN_FAILED:
         'Conditional formatting could not open — see the browser console.',
+    /** Format > Number format: selection over NUMBER_FORMAT_MAX_CELLS. */
+    STATUS_NUMBER_FORMAT_TOO_LARGE:
+        'That selection is too large to number-format at once — select fewer cells.',
 });

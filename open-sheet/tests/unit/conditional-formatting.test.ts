@@ -85,6 +85,7 @@ import { buildBlankWorkbookSnapshot } from '../../src/blank-workbook';
 import { parseCellAddress } from '../../src/solver/model';
 import { CONFIG } from '../../src/config';
 import {
+    conditionalFormattingOperator,
     createConditionalFormattingDebug,
     openConditionalFormattingPanel,
     registerConditionalFormattingColorEntries,
@@ -2395,5 +2396,25 @@ describe('persistence', () => {
         } finally {
             harness.dispose();
         }
+    });
+});
+
+/**
+ * Operator mapping for the three CF entry surfaces (Data menu panel,
+ * Insert > Data Bar, Insert > Icon Set). Values are the plugin enum:
+ * 2 = view rules, 7 = data-bar editor, 8 = icon-set editor.
+ */
+describe('conditionalFormattingOperator', () => {
+    it('maps each view to its plugin operator value', () => {
+        expect(conditionalFormattingOperator('panel')).toBe(2);
+        expect(conditionalFormattingOperator('data-bar')).toBe(7);
+        expect(conditionalFormattingOperator('icon-set')).toBe(8);
+    });
+
+    it('gives the three views distinct operators', () => {
+        const values = (['panel', 'data-bar', 'icon-set'] as const).map(
+            conditionalFormattingOperator,
+        );
+        expect(new Set(values).size).toBe(3);
     });
 });

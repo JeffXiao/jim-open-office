@@ -8,7 +8,12 @@
  * the tests pin the shape the app actually checks.
  */
 import { describe, expect, it } from 'vitest';
-import { renameRibbonStartTab, snapshotHasData } from '../../src/app';
+import {
+    TOOLBAR_HIDDEN_MENU_CONFIG,
+    curatedToolbarLayout,
+    numberFormatValues,
+    snapshotHasData,
+} from '../../src/app';
 import { buildBlankWorkbookSnapshot } from '../../src/blank-workbook';
 import { CONFIG } from '../../src/config';
 import type { IWorkbookData } from '@univerjs/core';
@@ -87,66 +92,161 @@ describe('snapshotHasData', () => {
     });
 });
 
-describe('renameRibbonStartTab', () => {
-    /** A locale shaped like the real preset: keyed by package, ribbon under ui. */
-    function presetLike(): Record<string, any> {
-        return {
-            sheets: { title: 'Sheet1' },
-            ui: {
-                clearFormatting: 'Clear formatting',
-                ribbon: {
-                    start: 'Start',
-                    startDesc: 'Initiate the worksheet.',
-                    insert: 'Insert',
-                    formulas: 'Formulas',
-                    data: 'Data',
-                    view: 'View',
-                    groups: { font: 'Font', clipboard: 'Clipboard' },
+/**
+ * Toolbar curation + number-format values (Jeff, 2026-12-14: more
+ * unit tests). These cover the pure helpers behind the simple-ribbon
+ * layout: which icons merge into the toolbar row, what happens when
+ * Univer renames a schema key or a factory throws before the first
+ * workbook, which defaults hide to make room, and the numfmt cell cap.
+ */
+describe('curatedToolbarLayout', () => {
+    const factory = (id: string) => () => ({ id });
+    const cfSchema = {
+        'ribbon.data.rules': {
+            'sheet.operation.open.conditional.formatting.panel': {
+                menuItemFactory: factory('cf'),
+            },
+        },
+        'ribbon.insert.cell': {
+            'sheet.command.add-data-bar-conditional-rule': { menuItemFactory: factory('db') },
+            'sheet.command.add-icon-set-conditional-rule': { menuItemFactory: factory('is') },
+        },
+    };
+    const sheetsSchema = {
+        'ribbon.view': {
+            'ribbon.view.display': {
+                'sheet.toolbar.sheet-frozen': { menuItemFactory: factory('freeze') },
+            },
+        },
+    };
+
+    it('merges the four curated icons at orders 20-23 under distinct keys', () => {
+        const layout = curatedToolbarLayout(cfSchema, sheetsSchema);
+        expect(Object.keys(layout).sort()).toEqual([
+            'open-sheet.toolbar.sheet.command.add-data-bar-conditional-rule',
+            'open-sheet.toolbar.sheet.command.add-icon-set-conditional-rule',
+            'open-sheet.toolbar.sheet.operation.open.conditional.formatting.panel',
+            'open-sheet.toolbar.sheet.toolbar.sheet-frozen',
+        ]);
+        expect(
+            Object.values(layout)
+                .map((entry) => entry.order)
+                .sort((a, b) => a - b),
+        ).toEqual([20, 21, 22, 23]);
+    });
+
+    it('never keys an entry by the item id itself (collapse-measurement clash)', () => {
+        const layout = curatedToolbarLayout(cfSchema, sheetsSchema);
+        for (const key of Object.keys(layout)) {
+            expect(key.startsWith('open-sheet.toolbar.')).toBe(true);
+        }
+    });
+
+    it('calls through to the plugin factory with the accessor', () => {
+        const layout = curatedToolbarLayout(cfSchema, sheetsSchema);
+        const entry = layout['open-sheet.toolbar.sheet.toolbar.sheet-frozen'];
+        expect(entry?.menuItemFactory('accessor')).toEqual({ id: 'freeze' });
+    });
+
+    it('skips items whose schema entry is missing or factory-less', () => {
+        expect(curatedToolbarLayout({}, {})).toEqual({});
+        const partial = curatedToolbarLayout(
+            { 'ribbon.data.rules': { 'sheet.operation.open.conditional.formatting.panel': {} } },
+            sheetsSchema,
+        );
+        expect(Object.keys(partial)).toEqual(['open-sheet.toolbar.sheet.toolbar.sheet-frozen']);
+    });
+
+    it('returns a disabled placeholder when a factory throws (pre-workbook render)', () => {
+        const throwing = {
+            'ribbon.data.rules': {
+                'sheet.operation.open.conditional.formatting.panel': {
+                    menuItemFactory: () => {
+                        throw new Error('service not registered yet');
+                    },
                 },
             },
         };
-    }
-
-    it('renames the Start tab to Home', () => {
-        const renamed = renameRibbonStartTab(presetLike());
-        expect(renamed.ui.ribbon.start).toBe('Home');
+        const layout = curatedToolbarLayout(throwing, {});
+        const entry =
+            layout['open-sheet.toolbar.sheet.operation.open.conditional.formatting.panel'];
+        expect(entry?.menuItemFactory(null)).toEqual({
+            id: 'sheet.operation.open.conditional.formatting.panel',
+            title: 'sheet.operation.open.conditional.formatting.panel',
+            disabled: true,
+        });
     });
 
-    it('keeps every other ribbon tab label and every other ui label', () => {
-        const renamed = renameRibbonStartTab(presetLike());
-        const ribbon = renamed.ui.ribbon as Record<string, unknown>;
-        expect(ribbon.insert).toBe('Insert');
-        expect(ribbon.formulas).toBe('Formulas');
-        expect(ribbon.data).toBe('Data');
-        expect(ribbon.view).toBe('View');
-        expect(ribbon.startDesc).toBe('Initiate the worksheet.');
-        expect(ribbon.groups).toEqual({ font: 'Font', clipboard: 'Clipboard' });
-        expect(renamed.ui.clearFormatting).toBe('Clear formatting');
-        expect(renamed.sheets).toEqual({ title: 'Sheet1' });
+    it('hides only menu-reachable low-frequency defaults', () => {
+        expect(Object.keys(TOOLBAR_HIDDEN_MENU_CONFIG).sort()).toEqual([
+            'sheet.command.set-range-font-decrease',
+            'sheet.command.set-range-font-increase',
+            'sheet.command.set-shrink-to-fit',
+            'sheet.command.set-text-rotation',
+            'sheet.command.set-text-wrap',
+            'sheet.command.set-vertical-text-align',
+            'ui.command.clear-formatting',
+        ]);
+        for (const config of Object.values(TOOLBAR_HIDDEN_MENU_CONFIG)) {
+            expect(config).toEqual({ hidden: true });
+        }
+    });
+});
+
+describe('numberFormatValues', () => {
+    it('builds one value per cell in a single range', () => {
+        expect(numberFormatValues([{ row: 1, col: 2, height: 2, width: 2 }], '0.00', 100)).toEqual(
+            [
+                { row: 1, col: 2, pattern: '0.00' },
+                { row: 1, col: 3, pattern: '0.00' },
+                { row: 2, col: 2, pattern: '0.00' },
+                { row: 2, col: 3, pattern: '0.00' },
+            ],
+        );
     });
 
-    it('does not mutate the input locale, its ui, or its ribbon object', () => {
-        const locale = presetLike();
-        const renamed = renameRibbonStartTab(locale);
-        // The preset's own objects must be untouched — only the copies change.
-        expect(locale.ui.ribbon.start).toBe('Start');
-        expect(renamed).not.toBe(locale);
-        expect(renamed.ui).not.toBe(locale.ui);
-        expect(renamed.ui.ribbon).not.toBe(locale.ui.ribbon);
+    it('concatenates multiple ranges and keeps the null (General) pattern', () => {
+        const values = numberFormatValues(
+            [
+                { row: 0, col: 0, height: 1, width: 1 },
+                { row: 5, col: 5, height: 1, width: 2 },
+            ],
+            null,
+            100,
+        );
+        expect(values).toEqual([
+            { row: 0, col: 0, pattern: null },
+            { row: 5, col: 5, pattern: null },
+            { row: 5, col: 6, pattern: null },
+        ]);
     });
 
-    it('returns the locale unchanged when there is no ui object', () => {
-        const locale = { sheets: { title: 'Sheet1' } };
-        expect(renameRibbonStartTab(locale)).toBe(locale);
+    it('returns an empty list for no ranges or degenerate ranges', () => {
+        expect(numberFormatValues([], '0.00', 100)).toEqual([]);
+        expect(numberFormatValues([{ row: 0, col: 0, height: 0, width: 5 }], '0.00', 100)).toEqual(
+            [],
+        );
+        expect(numberFormatValues([{ row: 0, col: 0, height: 5, width: 0 }], '0.00', 100)).toEqual(
+            [],
+        );
     });
 
-    it('returns the locale unchanged when ui has no ribbon object', () => {
-        const locale = { ui: { clearFormatting: 'Clear formatting' } };
-        expect(renameRibbonStartTab(locale)).toBe(locale);
+    it('allows exactly the cap and refuses one cell over', () => {
+        const atCap = [{ row: 0, col: 0, height: 10, width: 10 }];
+        expect(numberFormatValues(atCap, '0.00', 100)).toHaveLength(100);
+        const overCap = [
+            { row: 0, col: 0, height: 10, width: 10 },
+            { row: 20, col: 0, height: 1, width: 1 },
+        ];
+        expect(numberFormatValues(overCap, '0.00', 100)).toBeNull();
     });
 
-    it('returns the locale unchanged when ribbon is not an object', () => {
-        const locale = { ui: { ribbon: 'Start' } };
-        expect(renameRibbonStartTab(locale)).toBe(locale);
+    it('refuses a whole-sheet-sized selection under the app cap', () => {
+        const wholeSheet = [{ row: 0, col: 0, height: 1048576, width: 16384 }];
+        expect(
+            numberFormatValues(wholeSheet, '0.00', CONFIG.NUMBER_FORMAT_MAX_CELLS),
+        ).toBeNull();
+        expect(CONFIG.NUMBER_FORMAT_MAX_CELLS).toBeGreaterThan(0);
+        expect(CONFIG.STATUS_NUMBER_FORMAT_TOO_LARGE.length).toBeGreaterThan(0);
     });
 });

@@ -7,7 +7,7 @@ no paid Univer features, no server.
 
 Live site: https://jeffxiao.github.io/jim-open-office/open-sheet/
 
-## Run it
+## Run locally
 
 ```sh
 npm install
@@ -19,6 +19,22 @@ npm run preview  # serve the production build locally
 SheetJS is pinned to the publisher's 0.20.3 tarball from `cdn.sheetjs.com`.
 The npm registry copy of `xlsx` is outdated; keep the lockfile's URL and
 integrity hash when installing dependencies.
+
+## Debug
+
+- `npm run dev` serves the app with Vite HMR; open the printed URL in
+  Chrome and use DevTools (Elements/Console/Network) as usual. Source
+  maps are on in dev, so breakpoints land in the TypeScript sources.
+- `window.__aiOffice` in the console is the test/debug handle (see
+  "Test hook" below): `inspectCell('A1')`, `getSheetState()`,
+  `listCfRules()`, and friends read live state without clicking.
+- For a production-build check, `npm run build && npm run preview`, then
+  hard-refresh (Cmd+Shift+R) — the preview serves `dist/` and a stale
+  cache can make a landed fix look missing. Verify the served JS/CSS
+  file itself when in doubt.
+- The Playwright harnesses under `tests/verify*.mjs` (see "Testing")
+  reproduce UI behaviour against a served build; run the one for the
+  area you touched.
 
 ## What is in it
 
@@ -37,12 +53,20 @@ integrity hash when installing dependencies.
   "Conditional formatting" below.
 - A Google Sheets-style app shell: title and account on the first header
   row, a menu bar (File / Edit / View / Insert / Format / Data / Tools /
-  Help) on the second — New/Open/Download, clipboard, freeze, insert,
-  text formatting, conditional formatting, Solver, and About live there,
-  with their original icons — above Univer's ribbon, plus a status line
-  and native-dialog confirmations. (Data > Split text to columns is
-  deliberately absent: Univer 1.5.2 has the command but no dialog for
-  choosing a delimiter, so a menu item could only guess one.)
+  Help) on the second, then one slim icon toolbar row, the formula bar,
+  and the grid. There is no ribbon tab strip: everything the old
+  Home/Insert/Formulas/Data/View tabs held lives in the menu bar (with
+  submenus — Paste special, Font, colour swatches, Borders, alignment,
+  wrap, rotation, merge, Number format, Zoom, Function by category), and
+  the frequent icons (conditional formatting, data bars, icon sets,
+  freeze) sit on the toolbar row alongside the Home defaults. A few
+  low-frequency defaults (Clear formatting, Shrink to fit, Text rotate,
+  Increase/Decrease font size, Text wrap, Vertical align) are menu-only
+  to make room. Original header icons keep their meaning. (Data > Split
+  text to columns is deliberately absent: Univer 1.5.2 has the command
+  but no dialog for choosing a delimiter, so a menu item could only
+  guess one. Colour submenus carry preset swatches; the toolbar colour
+  buttons keep Univer's full pickers.)
 - An optional Sign in button (Google). Signing in is never required: the
   sheet works fully without it, and it does not gate anything. See
   "Sign-in (optional)" below.
@@ -94,7 +118,7 @@ Univer, not by our code.
 | `src/exporter.ts` | Snapshot → SheetJS .xlsx (formulas preserved). |
 | `src/importer.ts` | Local .xlsx/.xls file → snapshot (the exporter's mirror). |
 | `src/ui.ts` | Header shell, status live region, reset, open, and Solver dialogs. |
-| `src/menu-bar.ts` | The menu bar: model as data, popover dropdowns, keyboard/hover behaviour. |
+| `src/menu-bar.ts` | The menu bar: model as data, popover dropdowns and submenus, swatch grids, keyboard/hover behaviour. |
 | `css/style.css` | Shell stylesheet (cascade layers, design tokens). |
 | `src/solver/engine.ts` | Pure optimizer (gradient L-BFGS + penalty, Nelder-Mead fallback): no Univer dependency. |
 | `src/solver/model.ts` | Sheet bridge: address parsing, trial writes, formula evaluation. |
@@ -137,12 +161,16 @@ Two layers, each covering what the other cannot reach:
   The browser parts the unit tests cannot reach — the Univer editor itself
   and the menu-bar/dialog shell — are covered here, not by fakes.
 - `npx vite build --outDir dist-menu-bar && node tests/verify-menu-bar.mjs`
-  — the menu bar in a real browser (its own port, 4177): structure, one
-  tab stop, preview/hover/keyboard behaviour, and every menu item clicked
-  with its real effect asserted (clipboard against the real clipboard,
-  freeze/gridlines state, inserted rows/columns shifting values, format
-  flags, the conditional-formatting panel, Solver, About, Download, Open,
-  New). The dist-menu-bar build deletes itself at the end of the run.
+  — the menu bar and toolbar row in a real browser (its own port, 4177):
+  no ribbon tab strip, structure, one tab stop, preview/hover/keyboard
+  and submenu behaviour (including diagonal-hover and swatch-grid
+  arrows), and every menu item clicked with its real effect asserted —
+  clipboard and Paste special against the real clipboard, format painter,
+  every font/size/swatch, borders, alignment, wrap, rotation, merge,
+  number formats, zoom levels, fullscreen, every Insert > Function,
+  Data Bar/Icon Set editors, the curated toolbar icons, freeze/gridlines,
+  inserted rows/columns shifting values, Solver, About, Download, Open,
+  New. The dist-menu-bar build deletes itself at the end of the run.
 - `npx vite build --outDir dist-import && node tests/verify-import.mjs` —
   the Open flow in a real browser (its own port, 4174, so it never clashes
   with the main harness): picking a file asks for confirmation, Cancel
@@ -169,11 +197,12 @@ evaluation, the rules panel and rule editor, and live re-evaluation on
 edits and recalculation.
 
 Entry points: **Data > Conditional formatting** in the menu bar, the
-**Conditional formatting…** row at the bottom of the fill-color popup
-(formatting toolbar's paint-bucket button), and the same row at the
-bottom of the font-color popup (the 'A' button); each popup row sits
-right after its popup's Reset row. The Data tab's **Manage Conditional
-Formatting** ribbon item the plugin adds is another way in.
+**Conditional Formatting** icon on the toolbar row, **Insert > Data
+Bar** / **Insert > Icon Set** (and their toolbar icons) for those rule
+types, the **Conditional formatting…** row at the bottom of the
+fill-color popup (toolbar's paint-bucket button), and the same row at
+the bottom of the font-color popup (the 'A' button); each popup row
+sits right after its popup's Reset row.
 Each row is a child menu item merged under its color menu item — the
 same mechanism Univer itself uses for each popup's Reset row — and it
 opens the same rules panel the old toolbar button did. The toolbar button

@@ -221,12 +221,44 @@
         inset: auto;
         margin: 0;
         min-inline-size: 13rem;
+        /* A tall menu (Format) scrolls instead of running off the
+           bottom of the window; submenus opt out below because the
+           safe-triangle bridge must paint outside their box. */
+        max-block-size: calc(100dvh - 6rem);
+        overflow: auto;
         padding: 0.25rem;
         border: 1px solid var(--color-border);
         border-radius: 8px;
         background: var(--color-bg);
         color: var(--color-text);
         box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+    }
+
+    /* Submenus sit beside their trigger. overflow stays visible so the
+       bridge triangle can extend back over the parent menu; submenu
+       contents are short (categories, swatches), so no scrolling. */
+    .menu-bar-submenu {
+        min-inline-size: 11rem;
+        max-block-size: none;
+        overflow: visible;
+    }
+
+    /* The safe-triangle bridge (menu guide): while the pointer crosses
+       diagonally toward a previewed submenu, this triangle from the
+       pointer's recent position to the submenu's near corners catches
+       the pointer events that would otherwise focus (and so close via)
+       a sibling row. Script sets --pointer-x/y; the class marks the
+       bridge live. The submenu's own background paints above it. */
+    .menu-bar-submenu.menu-bar-bridge::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        clip-path: polygon(
+            var(--pointer-x, 0) var(--pointer-y, 0),
+            0 0,
+            0 100%
+        );
     }
 
     @supports (position-area: block-end) {
@@ -238,6 +270,21 @@
             position-area: block-end span-inline-end;
             position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
         }
+
+        /* Submenus: beside the trigger, tops aligned, flipping to the
+           other side at the viewport edge, and dropping below the
+           trigger when neither side fits (narrow windows). Declared
+           after the dropdown rule so it wins for submenu popovers,
+           which also contain a focusgroup. */
+        .menu-bar-submenu:has(> [focusgroup~='menu']) {
+            position-area: inline-end span-block-end;
+            position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline,
+                --open-sheet-submenu-below;
+        }
+    }
+
+    @position-try --open-sheet-submenu-below {
+        position-area: block-end span-inline-end;
     }
 
     .menu-bar-item {
@@ -256,11 +303,58 @@
     }
 
     /* Hover and focus are one item (script focuses on hover), so both
-       wear the same highlight. */
+       wear the same highlight. A submenu trigger whose submenu is open
+       or previewed stays highlighted too, so the open path is visible
+       while the pointer is inside the submenu. */
     .menu-bar-item:hover,
-    .menu-bar-item:focus-visible {
+    .menu-bar-item:focus-visible,
+    .menu-bar-submenu-trigger[aria-expanded='true'] {
         background: var(--color-selected-bg);
         outline: none;
+    }
+
+    .menu-bar-item-label {
+        flex: 1;
+        white-space: nowrap;
+    }
+
+    /* The › on submenu rows, pushed to the trailing edge. */
+    .menu-bar-submenu-indicator {
+        flex: none;
+        color: var(--color-text-muted);
+        font-size: 1rem;
+        line-height: 1;
+    }
+
+    /* Preset colour swatches: a grid of real buttons; the colour is a
+       per-swatch custom property set from the menu model. Focus gets a
+       ring in the focus colour so keyboard position is unmistakable on
+       any swatch colour, light or dark. */
+    .menu-bar-swatch-grid {
+        display: grid;
+        grid-template-columns: repeat(6, 1.5rem);
+        gap: 0.25rem;
+        padding: 0.25rem;
+    }
+
+    .menu-bar-swatch {
+        inline-size: 1.5rem;
+        block-size: 1.5rem;
+        padding: 0;
+        border: 1px solid var(--color-border);
+        border-radius: 4px;
+        background: var(--swatch);
+        cursor: pointer;
+    }
+
+    .menu-bar-swatch:hover {
+        outline: 2px solid var(--color-text-muted);
+        outline-offset: 1px;
+    }
+
+    .menu-bar-swatch:focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 1px;
     }
 
     /* The fixed icon slot: labels align whether or not the item carries
@@ -614,13 +708,14 @@
 }
 
 /*
- * Left-align Univer's ribbon and toolbar on desktop widths.
+ * Left-align Univer's toolbar row on desktop widths.
  *
- * Univer centers its ribbon tabs and its formatting toolbar
- * (justify-content: center on both rows), which leaves a wide empty
- * strip on the left of a PC browser window. This app is a desktop
- * browser app, so from tablet widths up both rows start at the left
- * edge instead and the sheet uses the full width.
+ * Univer centers its formatting toolbar (justify-content: center),
+ * which leaves a wide empty strip on the left of a PC browser window.
+ * This app is a desktop browser app, so from tablet widths up the row
+ * starts at the left edge instead and the sheet uses the full width.
+ * (There is no ribbon tab strip to align any more: the simple ribbon
+ * is the single toolbar row under our menu bar.)
  *
  * These rules are deliberately NOT inside @layer components:
  * Univer's utilities are unlayered, and unlayered author styles beat

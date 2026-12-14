@@ -115,39 +115,28 @@ async function main() {
                 `version: ${JSON.stringify(versionText)}`,
             );
 
-            // The ribbon's first tab reads Home, not Start. The tabs are
-            // plain <button>s in the Univer container (same lookup the
-            // left-edge check below uses).
-            const ribbonTabLabels = await page.evaluate(() => {
-                return [...document.querySelectorAll('#univer-container button')]
-                    .map((el) => el.textContent?.trim() ?? '')
-                    .filter((text) => ['Home', 'Start', 'Insert', 'Formulas', 'Data', 'View'].includes(text));
-            });
+            // Google Sheets layout: no ribbon tab strip (the old
+            // Home/Insert/Formulas/Data/View tabs are gone — their
+            // functions live in the menu bar), one icon toolbar row
+            // under the menu bar, formula bar below it.
+            const ribbonTabs = await page.evaluate(() =>
+                [...document.querySelectorAll('#univer-container [role="tab"]')].map((el) =>
+                    el.textContent.trim(),
+                ),
+            );
             check(
-                'first ribbon tab reads Home, not Start',
-                ribbonTabLabels.includes('Home') && !ribbonTabLabels.includes('Start'),
-                `ribbon tabs: ${JSON.stringify(ribbonTabLabels)}`,
+                'no ribbon tab strip (only the Sheet1 sheet tab)',
+                JSON.stringify(ribbonTabs) === JSON.stringify(['Sheet1']),
+                `tabs: ${JSON.stringify(ribbonTabs)}`,
             );
 
-            // The Insert tab still exists, and its Data Bar / Icon Set
-            // quick buttons are still there — but their dropdowns no
-            // longer end with "Create Conditional Formatting". The CF
-            // plugin puts those two quick buttons in the Insert tab's
-            // Cells group, and each dropdown ended with that entry, so it
-            // showed up in the Insert tab as well as in the Data tab's
-            // own menu. Only the duplicated entry is removed from the
-            // dropdowns; the Data tab menu stays the single place for it.
-            // (Hiding the two buttons instead would have emptied the
-            // Insert tab — they are its only content in this build — and
-            // the whole tab would have vanished.)
-            const insertTab = page.getByRole('tab', { name: 'Insert' });
-            check('Insert tab is present', (await insertTab.count()) === 1);
-            await insertTab.click();
-            await page.waitForTimeout(500);
-            // Open the Icon Set quick menu and confirm "Create Conditional
-            // Formatting" is gone from it (the Data Bar menu is built the
-            // same way). The quick buttons are icon-only, found by tooltip.
-            await page.locator('#univer-container [aria-label="Icon Set"]').first().click();
+            // The toolbar row carries the frequent Insert/Data/View
+            // icons alongside the Home defaults: conditional formatting,
+            // data bars, icon sets, freeze. Their dropdowns keep the
+            // "Create Conditional Formatting" entry — with no Data tab
+            // for it to duplicate, it is the editor path from the
+            // toolbar (the old Insert-tab dedup is gone with the tabs).
+            await page.locator('#univer-container [aria-label="Icon Set More"], #univer-container [title="Icon Set More"]').first().click();
             await page.waitForTimeout(500);
             const quickMenuCreates = await page.evaluate(() => {
                 return [...document.querySelectorAll('body [role="menu"] *, body [class*="menu"] *')]
@@ -155,35 +144,32 @@ async function main() {
                     .filter((text) => text === 'Create Conditional Formatting');
             });
             check(
-                'Icon Set quick menu has no Create Conditional Formatting',
-                quickMenuCreates.length === 0,
+                'Icon Set toolbar dropdown offers Create Conditional Formatting',
+                quickMenuCreates.length >= 1,
                 `entries: ${quickMenuCreates.length}`,
             );
             await page.keyboard.press('Escape');
-
-            // The Data tab's Conditional Formatting menu still works and
-            // still offers "Create Conditional Formatting" (once, in that
-            // menu only). The menu button is an icon-only div with
-            // aria-label "Conditional Formatting".
-            await page.getByRole('tab', { name: 'Data' }).click();
-            await page.waitForTimeout(500);
-            await page.locator('#univer-container [aria-label="Conditional Formatting"]').first().click();
-            await page.waitForTimeout(500);
-            const cfMenuEntries = await page.evaluate(() => {
-                return [...document.querySelectorAll('body [role="menu"] *, body [class*="menu"] *')]
-                    .map((el) => el.textContent?.trim() ?? '')
-                    .filter((text) => text === 'Create Conditional Formatting');
+            await page.waitForTimeout(300);
+            const toolbarIcons = await page.evaluate(() => {
+                const labels = new Set();
+                for (const el of document.querySelectorAll(
+                    '#univer-container [title], #univer-container [aria-label]',
+                )) {
+                    const rect = el.getBoundingClientRect();
+                    if (rect.top > 60 && rect.top < 120 && rect.width > 0) {
+                        labels.add(el.getAttribute('title') || el.getAttribute('aria-label'));
+                    }
+                }
+                return [...labels];
             });
             check(
-                'Data tab CF menu still offers Create Conditional Formatting',
-                cfMenuEntries.length >= 1,
-                `entries: ${cfMenuEntries.length}`,
+                'toolbar row has curated CF/Data Bar/Icon Set/Freeze icons',
+                ['Conditional Formatting', 'Data Bar', 'Icon Set', 'Freeze'].every((label) =>
+                    toolbarIcons.includes(label),
+                ),
+                toolbarIcons.join(', '),
             );
-            // Close the menu and return to the Home tab so later checks
-            // see the ribbon they expect.
-            await page.keyboard.press('Escape');
-            await page.getByRole('tab', { name: 'Home' }).click();
-            await page.waitForTimeout(500);
+
             const a1Empty = await cellRawValue(page, 'A1');
             check(
                 'blank workbook has no content (A1 empty)',
@@ -210,11 +196,11 @@ async function main() {
             // "Workbook saved." before this check reads the line.
             check('status line reports ready', /Ready|Workbook saved/.test(statusText), statusText);
 
-            // Desktop layout: the ribbon tabs and the formatting toolbar
-            // start at the left edge (Univer centers both by default;
-            // our CSS overrides that from tablet widths up), and the
-            // sheet canvas spans the full width from x=0. The canvas is
-            // sized a beat after Univer boots, so wait for it first.
+            // Desktop layout: the formatting toolbar starts at the left
+            // edge (Univer centers it by default; our CSS overrides that
+            // from tablet widths up), and the sheet canvas spans the
+            // full width from x=0. The canvas is sized a beat after
+            // Univer boots, so wait for it first.
             await page.waitForFunction(
                 () =>
                     [...document.querySelectorAll('#univer-container canvas')].some(
@@ -228,9 +214,6 @@ async function main() {
                     if (!el) return null;
                     return Math.round(el.getBoundingClientRect().x);
                 };
-                const startTab = [...document.querySelectorAll('#univer-container button')].find(
-                    (el) => el.textContent.trim() === 'Home',
-                );
                 const undo = [...document.querySelectorAll('#univer-container button')].find((el) =>
                     (el.getAttribute('aria-label') ?? '').toLowerCase().includes('undo'),
                 );
@@ -239,19 +222,16 @@ async function main() {
                     return rect.height > 100;
                 });
                 return {
-                    startTabX: leftEdge(startTab),
                     undoX: leftEdge(undo),
                     canvasX: leftEdge(sheetCanvas),
                 };
             });
             check(
-                'ribbon and toolbar start at the left edge on desktop',
-                alignment.startTabX !== null
-                    && alignment.startTabX < 50
-                    && alignment.undoX !== null
+                'toolbar starts at the left edge on desktop',
+                alignment.undoX !== null
                     && alignment.undoX < 50
                     && alignment.canvasX === 0,
-                `Home tab x=${alignment.startTabX}, undo x=${alignment.undoX}, canvas x=${alignment.canvasX}`,
+                `undo x=${alignment.undoX}, canvas x=${alignment.canvasX}`,
             );
 
             // Optional sign-in: the button is there, nobody is signed in,

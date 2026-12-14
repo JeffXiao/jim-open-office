@@ -14,14 +14,12 @@ import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-
 import { UniverSheetsConditionalFormattingPlugin } from '@univerjs/sheets-conditional-formatting';
 import UniverSheetsConditionalFormattingEnUS from '@univerjs/sheets-conditional-formatting/locale/en-US';
 import {
-    AddDataBarConditionalRuleCommand,
-    AddIconSetConditionalRuleCommand,
     SheetsConditionalFormattingUIMenuSchema,
     UniverSheetsConditionalFormattingUIPlugin,
 } from '@univerjs/sheets-conditional-formatting-ui';
 import UniverSheetsConditionalFormattingUIEnUS from '@univerjs/sheets-conditional-formatting-ui/locale/en-US';
-import { IMenuManagerService, RibbonInsertGroup } from '@univerjs/ui';
-import type { IMenuItem } from '@univerjs/ui';
+import { SheetsUIMenuSchema } from '@univerjs/sheets-ui';
+import { IMenuManagerService, RibbonStartGroup } from '@univerjs/ui';
 import { ICommandService } from '@univerjs/core';
 import type { ICellData, IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
@@ -49,7 +47,10 @@ import {
     openConditionalFormattingPanel,
     registerConditionalFormattingColorEntries,
 } from './conditional-formatting';
-import type { ConditionalFormattingDebug } from './conditional-formatting';
+import type {
+    ConditionalFormattingDebug,
+    ConditionalFormattingView,
+} from './conditional-formatting';
 import { createLiveColumnResize } from './live-resize';
 import { createSolver } from './solver/engine';
 import type { Solver, SolverEvaluation } from './solver/engine';
@@ -92,13 +93,30 @@ export type AiOfficeDebugHandle = {
         color: string | null;
         /** Text style flags — for the menu-bar harness's Format checks. */
         style: { bold: boolean; italic: boolean; underline: boolean; strikethrough: boolean };
+        /** Font family/size as stored (null when unset) — Format > Font checks. */
+        fontFamily: string | null;
+        fontSize: number | null;
+        /** Alignment/wrap enum values as stored (null when unset). */
+        horizontalAlign: number | null;
+        verticalAlign: number | null;
+        wrapStrategy: number | null;
+        /** Text rotation as stored: angle, or vertical flag (null when unset). */
+        textRotation: { angle: number; vertical: boolean } | null;
+        shrinkToFit: boolean;
+        /** Border sides present, e.g. ['t','b','l','r'] (empty when none). */
+        borderSides: string[];
+        /** Number-format pattern as stored (null = General). */
+        numberFormat: string | null;
     } | null;
     /** Make a cell/range the active selection — menu commands act on it. */
     selectCell: (address: string) => void;
-    /** Freeze + gridlines state of Sheet1 — for the menu-bar harness's View checks. */
+    /** Freeze, gridlines, zoom, and merges of Sheet1 — View/Format checks. */
     getSheetState: () => {
         freeze: { startRow: number; startColumn: number; xSplit: number; ySplit: number };
         showGridlines: boolean | null;
+        zoomRatio: number | null;
+        /** Merged ranges as A1 notations, e.g. ['A1:B2']. */
+        merges: string[];
     } | null;
     listSheets: () => string[];
     /** Width of a column in px (null when there is no sheet) — for the live-resize harness. */
@@ -114,103 +132,177 @@ export type AiOfficeDebugHandle = {
 };
 
 /**
- * Rename the ribbon's first tab from "Start" to "Home". The label lives
- * in the UI locale under ui.ribbon.start — the preset locale is keyed by
- * package ({ design, sheets, ui, ... }), so the ribbon is NOT at the top
- * level. mergeLocales is a SHALLOW merge, so passing { ui: { ribbon: {
- * start: 'Home' } } } as an override would replace the whole `ui` object
- * and wipe every other UI label — verified by running mergeLocales in
- * Node. Instead, spread the merged locale's own `ui` and `ribbon` objects
- * and change only `start`, which keeps every other tab label and never
- * mutates the imported preset (the spreads make fresh objects; the
- * preset's own ui/ribbon are untouched).
- * Pure, so it has unit tests.
+ * Curate the single icon toolbar row (Univer's 'simple' ribbon).
+ *
+ * The simple ribbon renders only the ribbon.start position — the old
+ * Home tab's groups (history, format, layout, number, others) — with no
+ * tab strip. That leaves the Insert/Data/View functions Jeff uses often
+ * (conditional formatting, data bars, icon sets, freeze) reachable
+ * only through our menu bar. This merges those four items into the
+ * start position's layout group as well, reusing the plugins' own
+ * menu-item factories from their exported schemas, so icons, dropdowns,
+ * disabled/hidden state, and commands are exactly Univer's — nothing is
+ * re-implemented and no DOM is patched.
+ *
+ * Why borrow factories instead of writing our own toolbar buttons: the
+ * factories carry the observables (value$, disabled$, hidden$) and the
+ * selection dropdowns (freeze choices, zoom percentages, data-bar and
+ * icon-set presets) that a hand-rolled button would have to duplicate
+ * and keep in sync with Univer's state. The same item id living under
+ * two positions is already how Univer's context menu reuses ribbon
+ * items, so the merge is a supported shape, not a hack.
+ *
+ * Why the layout group: it is the last group that stays visible at
+ * ordinary window widths. The number group (the wide "General"
+ * selector) and the others group after it overflow into the toolbar's
+ * ⋮ menu around 1440px, which would hide the very icons this adds.
+ * Orders: layout holds alignment/wrap/merge at 0–9, so the curated
+ * items follow at 20+ as their own cluster. If a future Univer
+ * renames a schema key, that item is skipped (and the harness, which
+ * clicks every curated toolbar icon, fails loudly) rather than startup
+ * breaking over a toolbar extra.
+ *
+ * The Data Bar / Icon Set dropdowns keep their "Create Conditional
+ * Formatting" entry: with the tab strip gone there is no Data tab for
+ * it to duplicate, and the entry opens the editor for that rule type,
+ * which is the useful path from the toolbar. (The old dedup that
+ * stripped it existed only because the Insert and Data tabs both
+ * showed it.)
  */
-export function renameRibbonStartTab(locale: Record<string, any>): Record<string, any> {
-    const ui = locale.ui;
-    if (ui === undefined || typeof ui !== 'object' || ui === null) {
-        return locale;
+export function curateSimpleToolbar(univer: Univer): void {
+    const layout = curatedToolbarLayout(
+        SheetsConditionalFormattingUIMenuSchema as unknown as ToolbarCfSchema,
+        SheetsUIMenuSchema as unknown as ToolbarSheetsSchema,
+    );
+    const menuManager = univer.__getInjector().get(IMenuManagerService);
+    menuManager.mergeMenu({ [RibbonStartGroup.LAYOUT]: layout });
+    menuManager.updateMenuConfig(TOOLBAR_HIDDEN_MENU_CONFIG);
+}
+
+/** One node of a Univer menu schema (the subset curation reads). */
+export type ToolbarSchemaNode = {
+    order?: number;
+    menuItemFactory?: (accessor: unknown) => unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * The CF plugin's menu schema shape: flat, keyed by ribbon group then
+ * item id ({ 'ribbon.insert.cell': {…}, 'ribbon.data.rules': {…} }).
+ */
+export type ToolbarCfSchema = Record<string, Record<string, ToolbarSchemaNode | undefined>>;
+
+/**
+ * The sheets-ui menu schema shape: groups nested under their tab
+ * position ({ 'ribbon.view': { 'ribbon.view.display': {…} } }).
+ */
+export type ToolbarSheetsSchema = Record<
+    string,
+    Record<string, Record<string, ToolbarSchemaNode | undefined>>
+>;
+
+/**
+ * Build the layout-group merge for the curated toolbar icons from the
+ * plugins' exported schemas. Pure (schemas in, merge record out) so
+ * the skip-on-missing, distinct-key, order, and placeholder-on-throw
+ * behaviour is unit-tested without a Univer instance; the harness
+ * then clicks the real icons in the served build.
+ */
+export function curatedToolbarLayout(
+    cfSchema: ToolbarCfSchema,
+    sheetsSchema: ToolbarSheetsSchema,
+): Record<string, { order: number; menuItemFactory: (accessor: unknown) => unknown }> {
+    const viewDisplay = sheetsSchema['ribbon.view']?.['ribbon.view.display'];
+    // [item id, schema entry, order in the layout group]. The ids are
+    // Univer 1.5.2's command/menu ids; the harness clicks each curated
+    // icon and asserts its effect, so a renamed id cannot slip through.
+    const curated: [string, ToolbarSchemaNode | undefined, number][] = [
+        // Data > Conditional formatting (the rules panel).
+        [
+            'sheet.operation.open.conditional.formatting.panel',
+            cfSchema['ribbon.data.rules']?.['sheet.operation.open.conditional.formatting.panel'],
+            20,
+        ],
+        // Insert > Data Bar / Icon Set quick presets.
+        [
+            'sheet.command.add-data-bar-conditional-rule',
+            cfSchema['ribbon.insert.cell']?.['sheet.command.add-data-bar-conditional-rule'],
+            21,
+        ],
+        [
+            'sheet.command.add-icon-set-conditional-rule',
+            cfSchema['ribbon.insert.cell']?.['sheet.command.add-icon-set-conditional-rule'],
+            22,
+        ],
+        // View > Freeze (dropdown: to selection / row / column / first
+        // row / first column / cancel). Zoom is deliberately not
+        // curated: the footer already carries a zoom slider and
+        // percentage, and View > Zoom covers exact levels — the wide
+        // selector would push Number format into the overflow.
+        ['sheet.toolbar.sheet-frozen', viewDisplay?.['sheet.toolbar.sheet-frozen'], 23],
+    ];
+    const layout: Record<
+        string,
+        { order: number; menuItemFactory: (accessor: unknown) => unknown }
+    > = {};
+    for (const [id, entry, order] of curated) {
+        if (typeof entry?.menuItemFactory !== 'function') {
+            continue;
+        }
+        const factory = entry.menuItemFactory;
+        // The schema key must differ from the item's own id: the same
+        // factory also lives at its original position (Data/Insert/View
+        // groups, which the simple ribbon still carries into its
+        // overflow), and Univer's toolbar collapse measurement keys
+        // items by schema key — a duplicate key makes the curated copy
+        // collapse with the original's late position, hiding it at
+        // every width (verified against the served build).
+        layout[`open-sheet.toolbar.${id}`] = {
+            order,
+            menuItemFactory: (accessor: unknown) => {
+                try {
+                    return factory(accessor);
+                } catch {
+                    // The toolbar first renders before the first workbook
+                    // exists, and some factories read plugin services
+                    // (the conditional-formatting one reads the sheets
+                    // selection service) that register only with that
+                    // workbook. Throwing here breaks the toolbar's first
+                    // render; a disabled placeholder with the same id
+                    // keeps the row intact, and the re-render after the
+                    // workbook opens calls the factory again and gets
+                    // the real item (verified against the served build:
+                    // the harness clicks every curated icon).
+                    return { id, title: id, disabled: true };
+                }
+            },
+        };
     }
-    const ribbon = (ui as Record<string, any>).ribbon;
-    if (ribbon === undefined || typeof ribbon !== 'object' || ribbon === null) {
-        return locale;
-    }
-    return {
-        ...locale,
-        ui: {
-            ...(ui as Record<string, any>),
-            ribbon: { ...(ribbon as Record<string, any>), start: 'Home' },
-        },
-    };
+    return layout;
 }
 
 /**
- * Remove the "Create Conditional Formatting" entry from the Data Bar and
- * Icon Set quick menus in the Insert tab, so it appears only in the Data
- * tab's Conditional Formatting menu. The CF UI plugin registers those
- * two quick buttons under RibbonInsertGroup.CELL, and each button's
- * dropdown ends with a "Create Conditional Formatting" entry (plus a
- * "Clear Rules" entry) — the plugin's own design, but it reads as a
- * duplicate. The buttons themselves stay: they are the Insert tab's
- * only content in this build, so hiding them would hide the whole tab.
- * The fix wraps each button's original menu-item factory (reached
- * through the plugin's exported menu schema, so the plugin's own
- * presets/params are reused, not re-implemented) and filters the
- * returned menu item's `selections` to drop just the "Create" entry.
- * The replacement is merged with replace:true, so it supersedes the
- * plugin's registration; the Data tab menu is untouched.
- * Called once at startup, after createUniver.
+ * Toolbar defaults hidden to make room for the curated icons: at
+ * ordinary window widths (~1440px) the row is already full, so the
+ * curated icons would overflow into the ⋮ menu and never be one click
+ * away. These low-frequency defaults move to menu-only (all are in
+ * the Format menu): Clear formatting, Shrink to fit, Text rotate,
+ * Increase/Decrease font size, Text wrap, and Vertical align. In
+ * exchange the row gains conditional formatting, data bars, icon
+ * sets, and freeze, and keeps Paste, horizontal align, merge, and the
+ * Number format selector (with Percentage and Currency, which used to
+ * overflow). This is Univer's own updateMenuConfig curation API;
+ * removing an entry here brings the icon back.
  */
-export function removeCreateEntryFromQuickConditionalFormattingMenus(univer: Univer): void {
-    const menuManagerService = univer.__getInjector().get(IMenuManagerService);
-    // The exported schema is typed narrowly; treat it as a plain record
-    // keyed by ribbon position, then by command id.
-    const schema = SheetsConditionalFormattingUIMenuSchema as unknown as Record<
-        string,
-        Record<string, { order?: number; menuItemFactory?: (accessor: unknown) => IMenuItem } | undefined>
-    >;
-    const cellGroup = schema[RibbonInsertGroup.CELL];
-    const wrapFactory = (
-        factory: ((accessor: unknown) => IMenuItem) | undefined,
-    ): ((accessor: unknown) => IMenuItem) | undefined => {
-        if (typeof factory !== 'function') {
-            return undefined;
-        }
-        return (accessor: unknown) => {
-            const item = factory(accessor);
-            // The quick menus' selections are a plain array (not an
-            // observable), so filtering it here drops the entry from the
-            // dropdown. The "Create" entry is the one whose label is the
-            // createConditionalFormatting locale key.
-            if (Array.isArray((item as { selections?: unknown }).selections)) {
-                (item as { selections: unknown[] }).selections = (
-                    (item as { selections: unknown[] }).selections
-                ).filter(
-                    (selection) =>
-                        (selection as { label?: unknown }).label !==
-                        'sheets-conditional-formatting-ui.menu.createConditionalFormatting',
-                );
-            }
-            return item;
-        };
-    };
-    const overrideSchema: Record<string, Record<string, unknown>> = {
-        [RibbonInsertGroup.CELL]: {},
-    };
-    for (const command of [AddDataBarConditionalRuleCommand, AddIconSetConditionalRuleCommand]) {
-        const entry = cellGroup?.[command.id];
-        const factory = wrapFactory(entry?.menuItemFactory);
-        if (factory === undefined) {
-            continue;
-        }
-        overrideSchema[RibbonInsertGroup.CELL][command.id] = {
-            replace: true,
-            order: entry?.order,
-            menuItemFactory: factory,
-        };
-    }
-    menuManagerService.mergeMenu(overrideSchema);
-}
+export const TOOLBAR_HIDDEN_MENU_CONFIG: Record<string, { hidden: boolean }> = {
+    'ui.command.clear-formatting': { hidden: true },
+    'sheet.command.set-shrink-to-fit': { hidden: true },
+    'sheet.command.set-text-rotation': { hidden: true },
+    'sheet.command.set-range-font-increase': { hidden: true },
+    'sheet.command.set-range-font-decrease': { hidden: true },
+    'sheet.command.set-text-wrap': { hidden: true },
+    'sheet.command.set-vertical-text-align': { hidden: true },
+};
 
 /**
  * True when a workbook snapshot holds any cell value or formula — i.e.
@@ -237,6 +329,46 @@ export function snapshotHasData(snapshot: IWorkbookData): boolean {
         }
     }
     return false;
+}
+
+/** A rectangular selection range, as the facade reports it. */
+export type NumberFormatRange = {
+    row: number;
+    col: number;
+    height: number;
+    width: number;
+};
+
+/**
+ * Build the per-cell values Univer's numfmt command takes, or null
+ * when the selection exceeds the cap (the caller then applies
+ * nothing and explains in the status line — partial formatting would
+ * be worse than none). Pure so the cap boundary, multi-range, and
+ * General (null pattern) cases are unit-tested directly. Overlapping
+ * ranges produce duplicate cells, which the command applies in
+ * order; degenerate ranges (zero height/width) contribute nothing.
+ */
+export function numberFormatValues(
+    ranges: readonly NumberFormatRange[],
+    pattern: string | null,
+    maxCells: number,
+): { row: number; col: number; pattern: string | null }[] | null {
+    let cellCount = 0;
+    for (const range of ranges) {
+        cellCount += range.height * range.width;
+    }
+    if (cellCount > maxCells) {
+        return null;
+    }
+    const values: { row: number; col: number; pattern: string | null }[] = [];
+    for (const range of ranges) {
+        for (let row = 0; row < range.height; row++) {
+            for (let col = 0; col < range.width; col++) {
+                values.push({ row: range.row + row, col: range.col + col, pattern });
+            }
+        }
+    }
+    return values;
 }
 
 export class App {
@@ -283,12 +415,10 @@ export class App {
         const { univer, univerAPI } = createUniver({
             locale: LocaleType.EN_US,
             locales: {
-                [LocaleType.EN_US]: renameRibbonStartTab(
-                    mergeLocales(
-                        UniverPresetSheetsCoreEnUS,
-                        UniverSheetsConditionalFormattingEnUS,
-                        UniverSheetsConditionalFormattingUIEnUS,
-                    ),
+                [LocaleType.EN_US]: mergeLocales(
+                    UniverPresetSheetsCoreEnUS,
+                    UniverSheetsConditionalFormattingEnUS,
+                    UniverSheetsConditionalFormattingUIEnUS,
                 ),
             },
             plugins: [
@@ -300,6 +430,16 @@ export class App {
                     container: CONFIG.UNIVER_CONTAINER_ID,
                     header: true,
                     toolbar: true,
+                    // Google Sheets layout (Jeff, Dec 14): no ribbon tab
+                    // strip (Home/Insert/Formulas/Data/View). The
+                    // 'simple' ribbon renders one icon toolbar row —
+                    // the old Home groups — under our menu bar, with
+                    // the formula bar below it. The other tabs'
+                    // functions live in the menu bar, plus the curated
+                    // frequent icons curateSimpleToolbar adds to the
+                    // row. (header:false is not an alternative: it
+                    // removes the toolbar and formula bar too.)
+                    ribbonType: 'simple',
                     formulaBar: true,
                 }),
             ],
@@ -307,17 +447,12 @@ export class App {
         this.#univer = univer;
         this.#univerAPI = univerAPI;
 
-        // Drop "Create Conditional Formatting" from the Data Bar and Icon
-        // Set quick menus in the Insert tab. The CF plugin puts those two
-        // quick buttons in the Insert tab's Cells group, and each button's
-        // dropdown ends with "Create Conditional Formatting" — so that
-        // entry showed up in the Insert tab as well as in the Data tab's
-        // own Conditional Formatting menu. The quick buttons stay (they
-        // are the Insert tab's only content in this build, so hiding them
-        // would hide the whole tab); only the duplicated "Create" entry
-        // is removed from their dropdowns, leaving the Data tab menu as
-        // the single place for it.
-        removeCreateEntryFromQuickConditionalFormattingMenus(univer);
+        // Add the frequent Insert/Data/View icons (conditional
+        // formatting, data bars, icon sets, freeze) to the single
+        // toolbar row — see curateSimpleToolbar for why and how. Merged
+        // now, before the first workbook, so the toolbar's first render
+        // includes them (a later merge does not re-render the row).
+        curateSimpleToolbar(univer);
 
         this.#shell = createShell(spriteUrl, {
             onExport: () => {
@@ -389,8 +524,11 @@ export class App {
             onMenuCommand: (commandId, params) => {
                 void this.executeMenuCommand(commandId, params);
             },
-            onConditionalFormattingOpen: () => {
-                void this.handleConditionalFormattingOpen();
+            onNumberFormat: (pattern) => {
+                void this.applyNumberFormat(pattern);
+            },
+            onConditionalFormattingOpen: (view) => {
+                void this.handleConditionalFormattingOpen(view);
             },
             onAbout: () => {
                 // Help > About: name and version in the status line (the
@@ -449,8 +587,9 @@ export class App {
         // the first workbook is created — so the registration must wait
         // until after openWorkbook, not just after createUniver.
         await registerConditionalFormattingColorEntries(univer, () => {
-            void this.handleConditionalFormattingOpen();
+            void this.handleConditionalFormattingOpen('panel');
         });
+
 
         window.addEventListener('pagehide', () => {
             void this.saveWorkbook();
@@ -661,7 +800,6 @@ export class App {
         this.setStatus(CONFIG.STATUS_SIGNED_OUT);
     }
 
-    /** Open the conditional-formatting rules panel for the current selection. */
     /**
      * Run a Univer command chosen from the menu bar (Edit/View/Insert/
      * Format). The command ids and params come from the static menu
@@ -689,12 +827,52 @@ export class App {
         }
     }
 
-    private async handleConditionalFormattingOpen(): Promise<void> {
+    /**
+     * Apply a Format > Number format pattern to the current selection.
+     *
+     * Univer's desktop command (sheet.command.numfmt.set.numfmt) takes
+     * explicit per-cell values, not "the selection", so the values are
+     * built here from the facade selection. The pattern is a static
+     * string from the menu model (null = General, which clears the
+     * format), never user input. The cell count is capped: a whole-
+     * sheet selection is ~16M cells, and building that many value
+     * objects would hang the tab — over the cap, nothing is applied and
+     * the status line says so, rather than silently formatting part of
+     * the selection.
+     */
+    private async applyNumberFormat(pattern: string | null): Promise<void> {
+        if (this.#univer === null || this.#univerAPI === null) {
+            return;
+        }
+        const worksheet = this.#univerAPI.getActiveWorkbook()?.getActiveSheet();
+        const ranges = (worksheet?.getSelection()?.getActiveRangeList() ?? []).map((range) => ({
+            row: range.getRow(),
+            col: range.getColumn(),
+            height: range.getHeight(),
+            width: range.getWidth(),
+        }));
+        const values = numberFormatValues(ranges, pattern, CONFIG.NUMBER_FORMAT_MAX_CELLS);
+        if (values === null) {
+            this.setStatus(CONFIG.STATUS_NUMBER_FORMAT_TOO_LARGE);
+            return;
+        }
+        if (values.length === 0) {
+            return;
+        }
+        await this.executeMenuCommand('sheet.command.numfmt.set.numfmt', { values });
+    }
+
+    /**
+     * Open conditional formatting for the current selection: the rules
+     * panel (Data menu), or the data-bar / icon-set editor (Insert
+     * menu) — see ConditionalFormattingView.
+     */
+    private async handleConditionalFormattingOpen(view: ConditionalFormattingView): Promise<void> {
         if (this.#univerAPI === null) {
             return;
         }
         try {
-            const opened = await openConditionalFormattingPanel(this.#univerAPI);
+            const opened = await openConditionalFormattingPanel(this.#univerAPI, view);
             if (!opened) {
                 this.setStatus(CONFIG.STATUS_CF_OPEN_FAILED);
             }
@@ -1272,6 +1450,26 @@ export class App {
                         underline: styleData?.ul?.s === 1,
                         strikethrough: styleData?.st?.s === 1,
                     },
+                    fontFamily: styleData?.ff ?? null,
+                    fontSize: styleData?.fs ?? null,
+                    horizontalAlign: styleData?.ht ?? null,
+                    verticalAlign: styleData?.vt ?? null,
+                    wrapStrategy: styleData?.tb ?? null,
+                    textRotation:
+                        styleData?.tr == null
+                            ? null
+                            : {
+                                  angle: styleData.tr.a ?? 0,
+                                  vertical: styleData.tr.v === 1,
+                              },
+                    shrinkToFit: styleData?.stf === 1,
+                    // Border sides are keyed t/b/l/r (plus diagonals);
+                    // a side counts only when its style is set (not the
+                    // NONE style a cleared border leaves behind).
+                    borderSides: Object.entries(styleData?.bd ?? {})
+                        .filter(([, side]) => side != null && side.s !== 0)
+                        .map(([side]) => side),
+                    numberFormat: styleData?.n?.pattern ?? null,
                 };
             },
             selectCell: (address) => {
@@ -1297,6 +1495,9 @@ export class App {
                         sheetSnapshot?.showGridlines === undefined
                             ? null
                             : sheetSnapshot.showGridlines === 1,
+                    // Zoom also lives only on the snapshot (1 = 100%).
+                    zoomRatio: sheetSnapshot?.zoomRatio ?? null,
+                    merges: sheet.getMergeData().map((range) => range.getA1Notation()),
                 };
             },
             listSheets: () =>

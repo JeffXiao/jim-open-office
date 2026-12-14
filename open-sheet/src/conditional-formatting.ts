@@ -76,10 +76,33 @@ export type ConditionalFormattingDebug = {
     getCellCf: (address: string) => CellConditionalFormat[] | null;
 };
 
-/** Open the built-in rules panel (the "Manage rules" view). */
-export async function openConditionalFormattingPanel(api: FUniver): Promise<boolean> {
+/**
+ * Which conditional-formatting surface to open: the rules panel (Data
+ * menu), or the editor for one rule type (Insert > Data Bar / Icon
+ * Set — those lived on the old Insert ribbon tab; with the tab strip
+ * gone, the menu items and the curated toolbar icons are their home).
+ */
+export type ConditionalFormattingView = 'panel' | 'data-bar' | 'icon-set';
+
+/** The plugin operator value for a view (see the enum above). */
+export function conditionalFormattingOperator(view: ConditionalFormattingView): number {
+    return view === 'data-bar' ? 7 : view === 'icon-set' ? 8 : CF_PANEL_VIEW_RULE;
+}
+
+/**
+ * Open conditional formatting for the current selection: the built-in
+ * rules panel (the "Manage rules" view), or the data-bar / icon-set
+ * editor. Operator values per the enum documented above: 2 = view
+ * rules, 7 = data-bar editor, 8 = icon-set editor (the "Create
+ * Conditional Formatting" entries of the old Insert tab's quick menus).
+ */
+export async function openConditionalFormattingPanel(
+    api: FUniver,
+    view: ConditionalFormattingView = 'panel',
+): Promise<boolean> {
+    const operator = conditionalFormattingOperator(view);
     return api.executeCommand(OpenConditionalFormattingOperator.id, {
-        value: CF_PANEL_VIEW_RULE,
+        value: operator,
     });
 }
 

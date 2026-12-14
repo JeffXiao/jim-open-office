@@ -19,6 +19,7 @@ import type { SignedInUser } from './auth';
 import { CONFIG } from './config';
 import { createMenuBar } from './menu-bar';
 import type { MenuShellAction } from './menu-bar';
+import type { ConditionalFormattingView } from './conditional-formatting';
 import type { SavedSolver } from './solver/saved';
 
 /** What the user chose when asked about unsaved changes before a destructive action: save a copy first, proceed without saving, or cancel. */
@@ -62,8 +63,13 @@ export type ShellActions = {
      * params ride along for the commands that need them (insert counts).
      */
     onMenuCommand: (commandId: string, params?: Record<string, unknown>) => void;
-    /** Data > Conditional formatting was chosen: open the rules panel. */
-    onConditionalFormattingOpen: () => void;
+    /** Format > Number format was chosen: apply the pattern (null = General). */
+    onNumberFormat: (pattern: string | null) => void;
+    /**
+     * Conditional formatting was chosen: the rules panel (Data menu) or
+     * the data-bar / icon-set editor (Insert menu).
+     */
+    onConditionalFormattingOpen: (view: ConditionalFormattingView) => void;
     /** Help > About Open Sheet was chosen: show name + version in the status line. */
     onAbout: () => void;
 };
@@ -666,7 +672,11 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         } else if (action === 'solver') {
             actions.onSolverOpen();
         } else if (action === 'conditional-formatting') {
-            actions.onConditionalFormattingOpen();
+            actions.onConditionalFormattingOpen('panel');
+        } else if (action === 'data-bar') {
+            actions.onConditionalFormattingOpen('data-bar');
+        } else if (action === 'icon-set') {
+            actions.onConditionalFormattingOpen('icon-set');
         } else if (action === 'about') {
             actions.onAbout();
         }
@@ -675,6 +685,9 @@ export function createShell(spriteUrl: string, actions: ShellActions): Shell {
         onShellAction: onMenuShellAction,
         onCommand: (commandId, params) => {
             actions.onMenuCommand(commandId, params);
+        },
+        onNumberFormat: (pattern) => {
+            actions.onNumberFormat(pattern);
         },
     });
 

@@ -234,7 +234,7 @@ try {
      * target column, type the value, Enter to commit.
      */
     async function editCellByKeyboard(columnSteps, value, address, expected) {
-        await page.mouse.click(77, 200);
+        await page.mouse.click(90, 170); // A1 centre in the tab-strip-free layout
         for (let i = 0; i < columnSteps; i++) {
             await page.keyboard.press('ArrowRight');
         }

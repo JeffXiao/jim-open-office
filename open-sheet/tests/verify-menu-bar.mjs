@@ -7,17 +7,23 @@
  *   npx vite build --outDir dist-menu-bar && node tests/verify-menu-bar.mjs
  * The dist-menu-bar build is deleted at the end of the run.
  *
- * Checks the bar's structure (menus, items, icons, one tab stop), its
- * keyboard/hover behaviour (preview on focus, ArrowLeft/Right between
- * triggers, ArrowDown/Home/End into a menu, Escape/Tab/outside-click
- * close, hover switches only while a menu is open), and — the point of
- * the exercise — that every menu item actually does its job when clicked:
- * File (New/Open/Download), Edit (Undo/Redo/Cut/Copy/Paste/Delete
- * values, against the real clipboard), View (freeze/unfreeze/gridlines),
- * Insert (row/column above/below/left/right, New sheet), Format
- * (Bold/Italic/Underline/Strikethrough/Clear formatting), Data
- * (Conditional formatting panel), Tools (Solver dialog), Help (About).
- * A menu item that silently does nothing must fail here, not ship.
+ * Checks the Google Sheets layout (menu bar, one icon toolbar row with
+ * the curated Insert/Data/View icons, formula bar, grid, sheet tabs —
+ * and NO ribbon tab strip), the bar's structure (menus, items, icons,
+ * one tab stop), its keyboard/hover behaviour (preview on focus,
+ * ArrowLeft/Right between triggers, ArrowDown/Home/End into a menu,
+ * submenu preview/ArrowRight-in/ArrowLeft-back, the diagonal-hover
+ * bridge, swatch-grid arrows, Escape/Tab/outside-click close, hover
+ * switches only while a menu is open), and — the point of the exercise
+ * — that every menu item actually does its job when clicked: File,
+ * Edit (clipboard, Paste special, format painter), View (freeze,
+ * gridlines, every Zoom level, Fullscreen), Insert (rows/columns, New
+ * sheet, every Function, Data Bar/Icon Set editors), Format (styles,
+ * every Font and Font size, every colour swatch, borders, alignment,
+ * wrap, rotation, merge, shrink, number formats, decimals), Data
+ * (Conditional formatting panel), Tools (Solver), Help (About), plus
+ * the curated toolbar icons themselves. A menu item that silently does
+ * nothing must fail here, not ship.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -153,6 +159,28 @@ try {
         await item(itemId).click();
         await page.waitForTimeout(400);
     }
+    const submenuTrigger = (submenuId) =>
+        page.locator(`button[data-menu-submenu-id="${submenuId}"]`);
+    /**
+     * Click a top-level trigger, hover a submenu trigger until its
+     * submenu previews, then click an item inside it. Playwright's
+     * click waits for the item to be visible/stable, which covers the
+     * hover-preview delay and the open transition.
+     */
+    async function clickSubmenuItem(menuId, submenuId, itemId) {
+        await trigger(menuId).click();
+        await submenuTrigger(submenuId).hover();
+        await item(itemId).click();
+        await page.waitForTimeout(250);
+    }
+    /** Like clickSubmenuItem, through two submenu levels (Insert > Function > category). */
+    async function clickNestedSubmenuItem(menuId, submenuId, nestedId, itemId) {
+        await trigger(menuId).click();
+        await submenuTrigger(submenuId).hover();
+        await submenuTrigger(nestedId).hover();
+        await item(itemId).click();
+        await page.waitForTimeout(250);
+    }
 
     // ---- Structure. ----
     const structure = await page.evaluate(() => {
@@ -211,20 +239,39 @@ try {
         const result = {};
         for (const popover of document.querySelectorAll('#app-menu-bar > [popover]')) {
             const group = popover.querySelector('[focusgroup]');
-            result[popover.id] = [...group.children].map((child) =>
-                child.tagName === 'HR'
-                    ? '—'
-                    : `${child.textContent.trim()}${child.querySelector('use') ? ` [${child.querySelector('use').getAttribute('href').split('#')[1]}]` : ''}`,
-            );
+            result[popover.id] = [...group.children]
+                .filter((child) => child.tagName === 'HR' || child.tagName === 'BUTTON')
+                .map((child) =>
+                    child.tagName === 'HR'
+                        ? '—'
+                        : `${child.textContent.trim().replace(/›$/, ' ›')}${child.querySelector('use') ? ` [${child.querySelector('use').getAttribute('href').split('#')[1]}]` : ''}`,
+                );
         }
         return result;
     });
     const expectedContents = {
         'menu-file': ['New [reset]', 'Open… [open]', '—', 'Download (.xlsx) [download]'],
-        'menu-edit': ['Undo', 'Redo', '—', 'Cut', 'Copy', 'Paste', '—', 'Delete values'],
-        'menu-view': ['Freeze first row', 'Freeze first column', 'Unfreeze', '—', 'Toggle gridlines'],
-        'menu-insert': ['Row above', 'Row below', 'Column left', 'Column right', '—', 'New sheet'],
-        'menu-format': ['Bold', 'Italic', 'Underline', 'Strikethrough', '—', 'Clear formatting'],
+        'menu-edit': [
+            'Undo', 'Redo', '—', 'Cut', 'Copy', 'Paste', 'Paste special ›', '—',
+            'Format painter', 'Delete values',
+        ],
+        'menu-view': [
+            'Freeze first row', 'Freeze first column', 'Unfreeze', '—',
+            'Toggle gridlines', 'Zoom ›', '—', 'Fullscreen',
+        ],
+        'menu-insert': [
+            'Row above', 'Row below', 'Column left', 'Column right', '—',
+            'New sheet', '—', 'Function ›', '—', 'Data Bar', 'Icon Set',
+        ],
+        'menu-format': [
+            'Bold', 'Italic', 'Underline', 'Strikethrough', '—', 'Font ›',
+            'Font size ›', 'Increase font size', 'Decrease font size', '—',
+            'Text color ›', 'Fill color ›', '—', 'Borders ›',
+            'Horizontal align ›', 'Vertical align ›', 'Text wrap ›',
+            'Text rotation ›', 'Merge cells ›', 'Shrink to fit', '—',
+            'Number format ›', 'Increase decimal places',
+            'Decrease decimal places', '—', 'Clear formatting',
+        ],
         'menu-data': ['Conditional formatting'],
         'menu-tools': ['Solver [solver]'],
         'menu-help': ['About Open Sheet'],
@@ -236,6 +283,64 @@ try {
             (contents[menuId] ?? []).join(' | '),
         );
     }
+
+    // ---- Google Sheets layout: no ribbon tabs, one toolbar row. ----
+    const layout = await page.evaluate(() => {
+        const container = document.getElementById('univer-container');
+        const tabLabels = [...container.querySelectorAll('[role="tab"]')].map((el) =>
+            el.textContent.trim(),
+        );
+        // Visible toolbar icons by title, in the toolbar row (y 60–120).
+        const seen = new Set();
+        const toolbar = [];
+        for (const el of container.querySelectorAll('[title], [aria-label]')) {
+            const label = (el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
+            const rect = el.getBoundingClientRect();
+            if (!label || rect.top < 60 || rect.top > 120 || rect.width === 0) {
+                continue;
+            }
+            const key = `${label}@${Math.round(rect.left)}`;
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            toolbar.push(label);
+        }
+        const canvas = container.querySelector('canvas');
+        return {
+            tabLabels,
+            toolbar,
+            canvasTop: canvas === null ? null : Math.round(canvas.getBoundingClientRect().top),
+            // The formula bar's name box shows the active cell address.
+            nameBox: [...container.querySelectorAll('input')].some(
+                (input) => input.value === 'A1' && input.getBoundingClientRect().top < 160,
+            ),
+        };
+    });
+    check(
+        'no ribbon tab strip (only the Sheet1 sheet tab remains)',
+        JSON.stringify(layout.tabLabels) === JSON.stringify(['Sheet1']),
+        layout.tabLabels.join(', '),
+    );
+    check(
+        'toolbar row shows Home defaults plus curated CF/Data Bar/Icon Set/Freeze',
+        ['Undo', 'Redo', 'Format Painter', 'Paste', 'Bold', 'Text color', 'Fill color',
+         'Border', 'Horizontal align', 'Merge cells', 'Conditional Formatting',
+         'Data Bar', 'Icon Set', 'Freeze'].every((label) => layout.toolbar.includes(label)),
+        layout.toolbar.join(', '),
+    );
+    check(
+        'menu-only defaults are off the toolbar (Clear formatting, Text wrap, Vertical align)',
+        !layout.toolbar.includes('Clear formatting') &&
+            !layout.toolbar.includes('Text wrap') &&
+            !layout.toolbar.includes('Vertical align'),
+        layout.toolbar.join(', '),
+    );
+    check(
+        'formula bar present above the grid',
+        layout.nameBox && layout.canvasTop !== null && layout.canvasTop < 160,
+        `canvasTop=${layout.canvasTop}`,
+    );
 
     // ---- Pointer behaviour. ----
     await trigger('file').click();
@@ -339,6 +444,143 @@ try {
     );
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
+
+    // ---- Submenu behaviour. ----
+    await trigger('format').click();
+    await page.waitForTimeout(300);
+    await submenuTrigger('format-font').hover();
+    await page.waitForTimeout(500);
+    check(
+        'hovering a submenu trigger previews its submenu beside it',
+        await menuOpen('format-font'),
+    );
+    const submenuPos = await page.evaluate(() => {
+        const submenu = document.querySelector('#menu-format-font').getBoundingClientRect();
+        const parent = document.querySelector('#menu-format').getBoundingClientRect();
+        return { submenuX: Math.round(submenu.x), parentRight: Math.round(parent.right) };
+    });
+    check(
+        'submenu sits beside the parent menu (not centred, not below)',
+        submenuPos.submenuX >= submenuPos.parentRight - 8,
+        JSON.stringify(submenuPos),
+    );
+    // Moving to a sibling row dismisses the preview.
+    await item('format-bold').hover();
+    await page.waitForTimeout(400);
+    check('hovering a sibling row closes the submenu preview', !(await menuOpen('format-font')));
+    // Diagonal movement toward the submenu keeps it open (bridge).
+    await submenuTrigger('format-font').hover();
+    await page.waitForTimeout(500);
+    const diagonal = await page.evaluate(() => {
+        const triggerRect = document
+            .querySelector('button[data-menu-submenu-id="format-font"]')
+            .getBoundingClientRect();
+        const itemRect = document
+            .querySelector('button[data-menu-item-id="format-font-verdana"]')
+            .getBoundingClientRect();
+        return {
+            from: { x: triggerRect.left + 40, y: triggerRect.top + triggerRect.height / 2 },
+            to: { x: itemRect.left + itemRect.width / 2, y: itemRect.top + itemRect.height / 2 },
+        };
+    });
+    await page.mouse.move(diagonal.from.x, diagonal.from.y);
+    await page.mouse.move(diagonal.to.x, diagonal.to.y, { steps: 12 });
+    await page.waitForTimeout(300);
+    check(
+        'diagonal hover into the submenu keeps it open (safe-triangle bridge)',
+        await menuOpen('format-font'),
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check(
+        'Escape inside a submenu closes only the submenu',
+        !(await menuOpen('format-font')) && (await menuOpen('format')),
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check('second Escape closes the parent menu', !(await menuOpen('format')));
+
+    // Keyboard: ArrowRight enters a submenu, ArrowLeft backs out,
+    // Escape on the trigger closes only the preview.
+    await trigger('edit').focus();
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(200);
+    // Undo, Redo, Cut, Copy, Paste, Paste special — six downs from Undo.
+    for (let i = 0; i < 5; i++) {
+        await page.keyboard.press('ArrowDown');
+        await page.waitForTimeout(120);
+    }
+    check(
+        'focusing a submenu trigger previews it (keyboard, no delay)',
+        (await activeText()).startsWith('Paste special') && (await menuOpen('edit-paste-special')),
+        await activeText(),
+    );
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    check('ArrowRight enters the submenu at its first item', (await activeText()) === 'Values only');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(150);
+    check('ArrowDown moves inside the submenu', (await activeText()) === 'Format only');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(300);
+    check(
+        'ArrowLeft backs out to the submenu trigger and closes the submenu',
+        (await activeText()).startsWith('Paste special') && !(await menuOpen('edit-paste-special')),
+        await activeText(),
+    );
+    // Focus stayed on the trigger; ArrowDown then Up re-previews, and
+    // Escape closes only the preview, leaving the parent menu open.
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(300);
+    check('re-focusing the trigger previews again', await menuOpen('edit-paste-special'));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check(
+        'Escape on a submenu trigger closes only its preview',
+        !(await menuOpen('edit-paste-special')) && (await menuOpen('edit')),
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    check('second Escape closes the parent menu', !(await menuOpen('edit')));
+
+    // Swatch grid keyboard: arrows move in the grid, Down from the last
+    // row reaches Reset, Up returns, Left from column 1 backs out.
+    await trigger('format').click();
+    await page.waitForTimeout(300);
+    await submenuTrigger('format-text-color').hover();
+    await page.waitForTimeout(500);
+    await item('format-text-color-black').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+    let swatchLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    check('swatch grid ArrowRight moves one column', swatchLabel === 'Charcoal', swatchLabel);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(150);
+    swatchLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    check('swatch grid ArrowDown moves one row', swatchLabel === 'Light orange', swatchLabel);
+    await page.keyboard.press('End');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(200);
+    check('swatch grid ArrowDown from the last row reaches Reset', (await activeText()) === 'Reset');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(200);
+    swatchLabel = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    check('ArrowUp from Reset returns to the grid', swatchLabel === 'Dark red', swatchLabel);
+    await page.keyboard.press('Home');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(300);
+    check(
+        'swatch grid ArrowLeft from the first column backs out to the trigger',
+        (await activeText()).startsWith('Text color') && !(await menuOpen('format-text-color')),
+        await activeText(),
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
 
     // ---- Help > About. ----
     await clickMenuItem('help', 'help-about');
@@ -455,6 +697,544 @@ try {
     await selectCell('B6');
     await clickMenuItem('insert', 'insert-column-right');
     check('Insert > Column right leaves the value in place (B6 = 50)', (await rawValue('B6')) === 50);
+
+    // ---- Edit: Paste special + Format painter. ----
+    // Source: bold 21 in A10. Values only pastes the number without bold;
+    // Format only pastes bold without the number; Formula only pastes a
+    // formula; Besides border pastes value+format but no border.
+    await setCell('A10', 21);
+    await selectCell('A10');
+    await clickMenuItem('format', 'format-bold');
+    await clickMenuItem('edit', 'edit-copy');
+    await selectCell('B10');
+    await clickSubmenuItem('edit', 'edit-paste-special', 'edit-paste-values');
+    check(
+        'Paste special > Values only pastes value without formatting',
+        (await rawValue('B10')) === 21 && (await inspect('B10'))?.style.bold === false,
+    );
+    await selectCell('C10');
+    await clickSubmenuItem('edit', 'edit-paste-special', 'edit-paste-format');
+    check(
+        'Paste special > Format only pastes formatting without the value',
+        [undefined, null, ''].includes(await rawValue('C10')) &&
+            (await inspect('C10'))?.style.bold === true,
+    );
+    await setCell('A11', '=A10*2');
+    await selectCell('A11');
+    await clickMenuItem('edit', 'edit-copy');
+    await selectCell('B11');
+    await clickSubmenuItem('edit', 'edit-paste-special', 'edit-paste-formula');
+    check(
+        'Paste special > Formula only pastes the formula (references adjust)',
+        ((await inspect('B11'))?.formula ?? '').includes('*2'),
+        (await inspect('B11'))?.formula,
+    );
+    // Besides border: give the source a border, paste besides it.
+    await selectCell('A10');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-all');
+    await clickMenuItem('edit', 'edit-copy');
+    await selectCell('D10');
+    await clickSubmenuItem('edit', 'edit-paste-special', 'edit-paste-besides-border');
+    const besidesBorder = await inspect('D10');
+    check(
+        'Paste special > Besides border pastes value+format, no border',
+        besidesBorder?.rawValue === 21 &&
+            besidesBorder?.style.bold === true &&
+            (besidesBorder?.borderSides.length ?? -1) === 0,
+        JSON.stringify(besidesBorder?.borderSides),
+    );
+    // Format painter: paint A10's bold onto plain E10 by clicking it.
+    await setCell('E10', 7);
+    await selectCell('A10');
+    await clickMenuItem('edit', 'edit-format-painter');
+    // E10 centre: row header 46px + 4 columns of 88px + half a column;
+    // row 1 centre y=170 in this viewport (probed), 20px rows, so
+    // row 10 centre is y=390. Zoom is 100% here.
+    const e10Point = { x: 46 + 4 * 88 + 44, y: 390 };
+    await page.mouse.click(e10Point.x, e10Point.y);
+    await page.waitForTimeout(600);
+    check(
+        'Edit > Format painter paints the source formatting onto the clicked cell',
+        (await inspect('E10'))?.style.bold === true,
+        JSON.stringify((await inspect('E10'))?.style),
+    );
+
+    // ---- Format: fonts and sizes (every item). ----
+    await setCell('A12', 'Font');
+    const fontFailures = [];
+    for (const family of [
+        'Arial', 'Calibri', 'Cambria', 'Comic Sans MS', 'Courier New', 'Georgia',
+        'Helvetica', 'Impact', 'Times New Roman', 'Trebuchet MS', 'Verdana',
+    ]) {
+        await selectCell('A12');
+        const slug = family.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        await clickSubmenuItem('format', 'format-font', `format-font-${slug}`);
+        const applied = (await inspect('A12'))?.fontFamily;
+        if (applied !== family) {
+            fontFailures.push(`${family} -> ${applied}`);
+        }
+    }
+    check('Format > Font applies every family', fontFailures.length === 0, fontFailures.join('; '));
+    const sizeFailures = [];
+    for (const size of [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72]) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-font-size', `format-font-size-${size}`);
+        const applied = (await inspect('A12'))?.fontSize;
+        if (applied !== size) {
+            sizeFailures.push(`${size} -> ${applied}`);
+        }
+    }
+    check('Format > Font size applies every size', sizeFailures.length === 0, sizeFailures.join('; '));
+    await selectCell('A12');
+    await clickSubmenuItem('format', 'format-font-size', 'format-font-size-11');
+    await selectCell('A12');
+    await clickMenuItem('format', 'format-font-increase');
+    check('Format > Increase font size steps up', (await inspect('A12'))?.fontSize === 12);
+    await selectCell('A12');
+    await clickMenuItem('format', 'format-font-decrease');
+    check('Format > Decrease font size steps down', (await inspect('A12'))?.fontSize === 11);
+
+    // ---- Format: colour swatches (every swatch) + Reset. ----
+    const palette = [
+        ['black', '#000000'], ['charcoal', '#434343'], ['gray', '#666666'],
+        ['silver', '#999999'], ['light-gray', '#cccccc'], ['white', '#ffffff'],
+        ['light-red', '#e06666'], ['light-orange', '#f6b26b'], ['light-yellow', '#ffd966'],
+        ['light-green', '#93c47d'], ['light-blue', '#6fa8dc'], ['light-purple', '#8e7cc3'],
+        ['red', '#cc0000'], ['orange', '#e69138'], ['yellow', '#f1c232'],
+        ['green', '#6aa84f'], ['blue', '#3d85c6'], ['purple', '#674ea7'],
+        ['dark-red', '#990000'], ['dark-orange', '#b45f06'], ['dark-yellow', '#bf9000'],
+        ['dark-green', '#38761d'], ['dark-blue', '#0b5394'], ['dark-purple', '#351c75'],
+    ];
+    const textColorFailures = [];
+    for (const [name, hex] of palette) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-text-color', `format-text-color-${name}`);
+        const applied = (await inspect('A12'))?.color?.toLowerCase();
+        if (applied !== hex) {
+            textColorFailures.push(`${name} -> ${applied}`);
+        }
+    }
+    check('Format > Text color applies every swatch', textColorFailures.length === 0, textColorFailures.join('; '));
+    await selectCell('A12');
+    await clickSubmenuItem('format', 'format-text-color', 'format-text-color-reset');
+    check(
+        'Format > Text color > Reset restores the default text colour',
+        (await inspect('A12'))?.color?.toLowerCase() === '#1b1c1f',
+        (await inspect('A12'))?.color,
+    );
+    const fillFailures = [];
+    for (const [name, hex] of palette) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-fill-color', `format-fill-color-${name}`);
+        const applied = (await inspect('A12'))?.background?.toLowerCase();
+        if (applied !== hex) {
+            fillFailures.push(`${name} -> ${applied}`);
+        }
+    }
+    check('Format > Fill color applies every swatch', fillFailures.length === 0, fillFailures.join('; '));
+    await selectCell('A12');
+    await clickSubmenuItem('format', 'format-fill-color', 'format-fill-color-reset');
+    check(
+        'Format > Fill color > Reset clears the fill',
+        ['#fff', '#ffffff'].includes((await inspect('A12'))?.background?.toLowerCase()),
+        (await inspect('A12'))?.background,
+    );
+
+    // ---- Format: borders, alignment, wrap, rotation, merge, shrink. ----
+    await selectCell('B12:C13');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-all');
+    const allBorderSides = (await inspect('B12'))?.borderSides ?? [];
+    check(
+        'Borders > All borders borders every side',
+        ['t', 'b', 'l', 'r'].every((side) => allBorderSides.includes(side)),
+        JSON.stringify(allBorderSides),
+    );
+    await selectCell('B12:C13');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-none');
+    check(
+        'Borders > No border clears borders',
+        ((await inspect('B12'))?.borderSides.length ?? -1) === 0,
+    );
+    for (const [itemId, side] of [
+        ['format-border-top', 't'], ['format-border-bottom', 'b'],
+        ['format-border-left', 'l'], ['format-border-right', 'r'],
+    ]) {
+        await selectCell('B12');
+        await clickSubmenuItem('format', 'format-borders', 'format-border-none');
+        await selectCell('B12');
+        await clickSubmenuItem('format', 'format-borders', itemId);
+        check(
+            `Borders > ${itemId.replace('format-border-', '')} sets only that side`,
+            JSON.stringify((await inspect('B12'))?.borderSides) === JSON.stringify([side]),
+            JSON.stringify((await inspect('B12'))?.borderSides),
+        );
+    }
+    await selectCell('B12:C13');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-outside');
+    const outsideCorner = (await inspect('B12'))?.borderSides ?? [];
+    check(
+        'Borders > Outside borders frames the range',
+        outsideCorner.includes('t') && outsideCorner.includes('l'),
+        JSON.stringify(outsideCorner),
+    );
+    await selectCell('B12:C13');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-none');
+    await selectCell('B12:C13');
+    await clickSubmenuItem('format', 'format-borders', 'format-border-inside');
+    const insideSides = (await inspect('B12'))?.borderSides ?? [];
+    check(
+        'Borders > Inside borders rules between cells',
+        insideSides.includes('b') && insideSides.includes('r') && !insideSides.includes('t'),
+        JSON.stringify(insideSides),
+    );
+
+    for (const [itemId, expected] of [
+        ['format-align-left', 1], ['format-align-center', 2], ['format-align-right', 3],
+    ]) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-align-horizontal', itemId);
+        check(
+            `Horizontal align > ${itemId.replace('format-align-', '')} applies`,
+            (await inspect('A12'))?.horizontalAlign === expected,
+            String((await inspect('A12'))?.horizontalAlign),
+        );
+    }
+    for (const [itemId, expected] of [
+        ['format-align-top', 1], ['format-align-middle', 2], ['format-align-bottom', 3],
+    ]) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-align-vertical', itemId);
+        check(
+            `Vertical align > ${itemId.replace('format-align-', '')} applies`,
+            (await inspect('A12'))?.verticalAlign === expected,
+            String((await inspect('A12'))?.verticalAlign),
+        );
+    }
+    for (const [itemId, expected] of [
+        ['format-wrap-overflow', 1], ['format-wrap-wrap', 3], ['format-wrap-clip', 2],
+    ]) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-text-wrap', itemId);
+        check(
+            `Text wrap > ${itemId.replace('format-wrap-', '')} applies`,
+            (await inspect('A12'))?.wrapStrategy === expected,
+            String((await inspect('A12'))?.wrapStrategy),
+        );
+    }
+    for (const [itemId, angle, vertical] of [
+        ['format-rotation-angle-up', -45, false],
+        ['format-rotation-angle-down', 45, false],
+        ['format-rotation-vertical', 0, true],
+        ['format-rotation-up', -90, false],
+        ['format-rotation-down', 90, false],
+        ['format-rotation-none', 0, false],
+    ]) {
+        await selectCell('A12');
+        await clickSubmenuItem('format', 'format-text-rotation', itemId);
+        const rotation = (await inspect('A12'))?.textRotation;
+        check(
+            `Text rotation > ${itemId.replace('format-rotation-', '')} applies`,
+            rotation?.angle === angle && rotation?.vertical === vertical,
+            JSON.stringify(rotation),
+        );
+    }
+
+    await selectCell('B14:C15');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-merge-all');
+    check(
+        'Merge cells > Merge all merges the range',
+        (await sheetState())?.merges.includes('B14:C15'),
+        JSON.stringify((await sheetState())?.merges),
+    );
+    await selectCell('B14');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-unmerge');
+    check(
+        'Merge cells > Unmerge splits it again',
+        !((await sheetState())?.merges ?? []).some((merge) => merge.startsWith('B14')),
+        JSON.stringify((await sheetState())?.merges),
+    );
+    await selectCell('B14:C14');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-merge-horizontal');
+    check(
+        'Merge cells > Merge horizontally merges the row',
+        (await sheetState())?.merges.includes('B14:C14'),
+        JSON.stringify((await sheetState())?.merges),
+    );
+    await selectCell('B14');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-unmerge');
+    await selectCell('B14:B15');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-merge-vertical');
+    check(
+        'Merge cells > Merge vertically merges the column',
+        (await sheetState())?.merges.includes('B14:B15'),
+        JSON.stringify((await sheetState())?.merges),
+    );
+    await selectCell('B14');
+    await clickSubmenuItem('format', 'format-merge-cells', 'format-unmerge');
+
+    await selectCell('A12');
+    await clickSubmenuItem('format', 'format-text-wrap', 'format-wrap-overflow');
+    await selectCell('A12');
+    await clickMenuItem('format', 'format-shrink-to-fit');
+    check('Format > Shrink to fit turns on', (await inspect('A12'))?.shrinkToFit === true);
+    await selectCell('A12');
+    await clickMenuItem('format', 'format-shrink-to-fit');
+    check('Format > Shrink to fit toggles off', (await inspect('A12'))?.shrinkToFit === false);
+
+    // ---- Format: number formats + decimals. ----
+    await setCell('A16', 0.5);
+    for (const [itemId, pattern] of [
+        ['format-number-number', '0.00'],
+        ['format-number-percent', '0.00%'],
+        ['format-number-currency', '"$"#,##0.00'],
+        ['format-number-scientific', '0.00E+00'],
+        ['format-number-text', '@'],
+    ]) {
+        await selectCell('A16');
+        await clickSubmenuItem('format', 'format-number-format', itemId);
+        check(
+            `Number format > ${itemId.replace('format-number-', '')} stores its pattern`,
+            (await inspect('A16'))?.numberFormat === pattern,
+            (await inspect('A16'))?.numberFormat,
+        );
+    }
+    await selectCell('A16');
+    await clickSubmenuItem('format', 'format-number-format', 'format-number-percent');
+    check(
+        'Number format > Percent displays 50.00%',
+        (await inspect('A16'))?.displayValue === '50.00%',
+        (await inspect('A16'))?.displayValue,
+    );
+    await setCell('A17', 46000.5);
+    await selectCell('A17');
+    await clickSubmenuItem('format', 'format-number-format', 'format-number-date');
+    check(
+        'Number format > Date displays a date',
+        /^\d{4}-\d{2}-\d{2}$/.test((await inspect('A17'))?.displayValue ?? ''),
+        (await inspect('A17'))?.displayValue,
+    );
+    await selectCell('A17');
+    await clickSubmenuItem('format', 'format-number-format', 'format-number-time');
+    check(
+        'Number format > Time displays a time',
+        /^\d{1,2}:\d{2}:\d{2}$/.test((await inspect('A17'))?.displayValue ?? ''),
+        (await inspect('A17'))?.displayValue,
+    );
+    await selectCell('A16');
+    await clickSubmenuItem('format', 'format-number-format', 'format-number-general');
+    check(
+        'Number format > General clears the pattern',
+        (await inspect('A16'))?.numberFormat === null,
+        String((await inspect('A16'))?.numberFormat),
+    );
+    await setCell('A18', 1.2345);
+    await selectCell('A18');
+    await clickSubmenuItem('format', 'format-number-format', 'format-number-number');
+    await selectCell('A18');
+    await clickMenuItem('format', 'format-decimal-increase');
+    check(
+        'Format > Increase decimal places adds a decimal',
+        (await inspect('A18'))?.numberFormat === '0.000',
+        (await inspect('A18'))?.numberFormat,
+    );
+    await selectCell('A18');
+    await clickMenuItem('format', 'format-decimal-decrease');
+    check(
+        'Format > Decrease decimal places removes it',
+        (await inspect('A18'))?.numberFormat === '0.00',
+        (await inspect('A18'))?.numberFormat,
+    );
+
+    // ---- View: Zoom levels + Fullscreen. ----
+    for (const level of [50, 75, 90, 100, 125, 150, 200]) {
+        await clickSubmenuItem('view', 'view-zoom', `view-zoom-${level}`);
+        const zoom = (await sheetState())?.zoomRatio;
+        check(`View > Zoom ${level}% applies`, Math.abs((zoom ?? 0) - level / 100) < 0.001, String(zoom));
+    }
+    await clickSubmenuItem('view', 'view-zoom', 'view-zoom-100');
+    await clickMenuItem('view', 'view-fullscreen');
+    await page.waitForTimeout(500);
+    check(
+        'View > Fullscreen enters fullscreen',
+        await page.evaluate(() => document.fullscreenElement !== null),
+    );
+    // Toggle back off through the menu (DOM clicks: in fullscreen the
+    // sidebar close icon can intercept the pointer over the trigger).
+    await page.evaluate(() => {
+        document.querySelector('button[data-menu-id="view"]')?.click();
+    });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+        document.querySelector('button[data-menu-item-id="view-fullscreen"]')?.click();
+    });
+    await page.waitForTimeout(500);
+    check(
+        'View > Fullscreen again exits fullscreen',
+        await page.evaluate(() => document.fullscreenElement === null),
+    );
+
+    // ---- Insert: every Function starts its formula. ----
+    const functionCategories = {
+        'insert-function-category-financial': ['PMT', 'FV', 'PV', 'NPV', 'IRR', 'RATE'],
+        'insert-function-category-logical': ['IF', 'AND', 'OR', 'NOT', 'IFERROR', 'TRUE', 'FALSE'],
+        'insert-function-category-text': ['CONCATENATE', 'LEFT', 'RIGHT', 'MID', 'LEN', 'UPPER', 'LOWER', 'TRIM', 'TEXT'],
+        'insert-function-category-date-time': ['TODAY', 'NOW', 'DATE', 'YEAR', 'MONTH', 'DAY', 'WEEKDAY'],
+        'insert-function-category-lookup-reference': ['VLOOKUP', 'HLOOKUP', 'INDEX', 'MATCH', 'INDIRECT', 'OFFSET'],
+        'insert-function-category-math-trig': ['SUM', 'SUMIF', 'SUMIFS', 'ROUND', 'ABS', 'SQRT', 'POWER', 'MOD', 'INT', 'SIN', 'COS', 'PI'],
+        'insert-function-category-statistical': ['AVERAGE', 'COUNT', 'COUNTA', 'COUNTIF', 'MAX', 'MIN', 'MEDIAN', 'STDEV'],
+    };
+    let functionRow = 20;
+    for (const [categoryId, names] of Object.entries(functionCategories)) {
+        const failures = [];
+        for (const name of names) {
+            const address = `F${functionRow++}`;
+            await selectCell(address);
+            await clickNestedSubmenuItem(
+                'insert',
+                'insert-function',
+                categoryId,
+                `insert-function-${name.toLowerCase()}`,
+            );
+            // Enter commits the started formula; the stored formula is
+            // the proof the function actually inserted.
+            await page.keyboard.press('Enter');
+            await page.waitForTimeout(200);
+            const formula = (await inspect(address))?.formula ?? '';
+            if (!formula.startsWith(`=${name}(`)) {
+                failures.push(`${name} -> ${formula}`);
+            }
+        }
+        check(
+            `Insert > Function > ${categoryId.replace('insert-function-category-', '')} inserts every function`,
+            failures.length === 0,
+            failures.join('; '),
+        );
+    }
+
+    // ---- Insert: Data Bar / Icon Set editors. ----
+    await selectCell('A10:A12');
+    await clickMenuItem('insert', 'insert-data-bar');
+    await page.waitForTimeout(900);
+    const dataBarEditor = await page.evaluate(() =>
+        [...document.querySelectorAll('body *')].some(
+            (el) =>
+                el.children.length === 0 &&
+                el.textContent?.trim() === 'Data Bar' &&
+                el.getBoundingClientRect().left > 700 &&
+                !document.querySelector('#app-menu-bar').contains(el),
+        ),
+    );
+    check('Insert > Data Bar opens the data-bar editor', dataBarEditor);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await selectCell('A10:A12');
+    await clickMenuItem('insert', 'insert-icon-set');
+    await page.waitForTimeout(900);
+    const iconSetEditor = await page.evaluate(() =>
+        [...document.querySelectorAll('body *')].some(
+            (el) =>
+                el.children.length === 0 &&
+                el.textContent?.trim() === 'Icon Set' &&
+                el.getBoundingClientRect().left > 700 &&
+                !document.querySelector('#app-menu-bar').contains(el),
+        ),
+    );
+    check('Insert > Icon Set opens the icon-set editor', iconSetEditor);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    // Close any CF sidebar the editors left open so later clicks land:
+    // Cancel the editor first, then the sidebar's close button, and
+    // wait until the sidebar is actually gone.
+    async function closeCfSidebar() {
+        await page.evaluate(() => {
+            const cancel = [...document.querySelectorAll('button')].find(
+                (button) => button.textContent.trim() === 'Cancel' && button.offsetParent !== null,
+            );
+            cancel?.click();
+        });
+        await page.waitForTimeout(400);
+        await page.evaluate(() => {
+            const close = [...document.querySelectorAll('button')].find(
+                (button) => button.getAttribute('aria-label') === 'Close sidebar',
+            );
+            close?.click();
+        });
+        await page
+            .waitForFunction(
+                () =>
+                    ![...document.querySelectorAll('button')].some(
+                        (button) =>
+                            button.getAttribute('aria-label') === 'Close sidebar' &&
+                            button.getBoundingClientRect().width > 0 &&
+                            button.getBoundingClientRect().left < window.innerWidth,
+                    ),
+                null,
+                { timeout: 5000 },
+            )
+            .catch(() => {});
+        await page.waitForTimeout(300);
+    }
+    await closeCfSidebar();
+
+    // ---- Curated toolbar icons actually work. ----
+    const toolbarButton = (title) =>
+        page
+            .locator(`#univer-container [title="${title}"], #univer-container [aria-label="${title}"]`)
+            .first();
+    await selectCell('A10:A12');
+    // Univer's CF toolbar item is a selector: clicking it opens the
+    // rule-type dropdown (Highlight Cell … Manage Conditional
+    // Formatting), exactly as the old Data tab item did. Choose
+    // Manage to reach the rules panel.
+    await toolbarButton('Conditional Formatting').click();
+    await page.waitForTimeout(600);
+    await page.getByText('Manage Conditional Formatting', { exact: true }).last().click();
+    await page.waitForTimeout(900);
+    const toolbarCfPanel = await page.evaluate(() =>
+        [...document.querySelectorAll('body *')].some(
+            (el) =>
+                el.children.length === 0 &&
+                el.textContent?.trim() === 'Conditional Formatting' &&
+                el.getBoundingClientRect().left > 700 &&
+                !document.querySelector('#app-menu-bar').contains(el),
+        ),
+    );
+    check('toolbar Conditional Formatting > Manage opens the rules panel', toolbarCfPanel);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await closeCfSidebar();
+
+    const cfRuleCount = () =>
+        page.evaluate(() => window.__aiOffice.listCfRules().length);
+    const rulesBefore = await cfRuleCount();
+    await selectCell('A10:A12');
+    await toolbarButton('Data Bar').click();
+    await page.waitForTimeout(900);
+    check(
+        'toolbar Data Bar icon adds a data-bar rule',
+        (await cfRuleCount()) === rulesBefore + 1,
+        `${rulesBefore} -> ${await cfRuleCount()}`,
+    );
+    await selectCell('B10:B12');
+    await toolbarButton('Icon Set').click();
+    await page.waitForTimeout(900);
+    check(
+        'toolbar Icon Set icon adds an icon-set rule',
+        (await cfRuleCount()) === rulesBefore + 2,
+        `${rulesBefore} -> ${await cfRuleCount()}`,
+    );
+    // Freeze dropdown: choose Freeze first row from the toolbar icon.
+    await toolbarButton('Freeze').click();
+    await page.waitForTimeout(600);
+    const freezeChoice = page.getByText('Freeze first row', { exact: true }).last();
+    await freezeChoice.click();
+    await page.waitForTimeout(600);
+    check(
+        'toolbar Freeze icon freezes the first row',
+        (await sheetState())?.freeze.ySplit === 1,
+        JSON.stringify((await sheetState())?.freeze),
+    );
+    await clickMenuItem('view', 'view-unfreeze');
 
     // ---- Data: conditional formatting panel. ----
     await clickMenuItem('data', 'data-conditional-formatting');
