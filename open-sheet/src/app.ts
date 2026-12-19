@@ -1,7 +1,11 @@
 /**
  * The App: the single state owner for the whole page.
  * It owns the Univer instance, the workbook, and the shell; every change goes
- * through an explicit action (saveWorkbook, exportXlsx, resetWorkbook).
+ * through an explicit action (exportXlsx, resetWorkbook). The file is
+ * the only persistence (Jeff, Dec 19, 2026): the site always starts
+ * with an empty workbook, nothing is saved to or loaded from browser
+ * storage, and Save (.xlsx) carries the cells plus the full Solver
+ * state (current parameters and named saved models).
  * The formula engine runs on the main thread (no workerURL): the preset only
  * uses a worker when one is given, and the Phase 1 proof of concept does not
  * need one.
@@ -24,7 +28,6 @@ import { ICommandService } from '@univerjs/core';
 import type { ICellData, IWorkbookData } from '@univerjs/core';
 import { CONFIG } from './config';
 import { buildBlankWorkbookSnapshot } from './blank-workbook';
-import { deleteSnapshot, loadSnapshot, saveSavedSolvers, saveSnapshot } from './storage';
 import { exportSnapshotToXlsx } from './exporter';
 import { readXlsxFile } from './importer';
 import type { ImportedSolverParams } from './importer';
@@ -59,7 +62,7 @@ import { isEssentiallyOptimal } from './solver/results';
 import type { SolverGoal } from './solver/results';
 import { SolverModel, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
-import type { SolverParams } from './solver/params';
+import { solverParamsHasContent, type SolverParams } from './solver/params';
 import { findSavedSolver, removeSavedSolver, upsertSavedSolver } from './solver/saved';
 import type { SavedSolver } from './solver/saved';
 
@@ -80,9 +83,10 @@ type SolverRun = {
 
 /** Test/debug hook exposed on window (documented in the README). */
 export type AiOfficeDebugHandle = {
-    setCell: (address: string, value: number | string) => void;
+    /** Set a cell on Sheet1, or on the named sheet when given. */
+    setCell: (address: string, value: number | string, sheetName?: string) => void;
     getStatus: () => string;
-    inspectCell: (address: string) => {
+    inspectCell: (address: string, sheetName?: string) => {
         value: unknown;
         rawValue: unknown;
         formula: string;
@@ -119,6 +123,10 @@ export type AiOfficeDebugHandle = {
         merges: string[];
     } | null;
     listSheets: () => string[];
+    /** Name of the currently active tab, or null — Solver targeting checks. */
+    getActiveSheetName: () => string | null;
+    /** Make the named tab active — Solver targeting checks. */
+    setActiveSheet: (sheetName: string) => void;
     /** Width of a column in px (null when there is no sheet) — for the live-resize harness. */
     getColumnWidth: (column: number) => number | null;
     getSignedInUser: () => SignedInUser | null;
@@ -544,13 +552,20 @@ export class App {
     #univerAPI: FUniver | null = null;
     #workbook: FWorkbook | null = null;
     #shell: Shell | null = null;
-    #saveTimer: number | undefined = undefined;
+    /**
+     * True while the Solver dialog is open. Export reads the live form
+     * then, so Save carries what is in the dialog right now — not
+     * only what was remembered when it last closed (Jeff, Dec 19: save
+     * a model, save without closing, and the Solver was missing).
+     */
+    #solverDialogOpen = false;
     #statusMessage: string = CONFIG.STATUS_LOADING;
     /** File read and waiting on the open-confirm dialog, if any. */
     #pendingOpen: {
         fileName: string;
         snapshot: IWorkbookData;
         solverParams: ImportedSolverParams | null;
+        savedSolvers: SavedSolver[];
     } | null = null;
     /** Null while signed out; signing in never gates the sheet. */
     #signedInUser: SignedInUser | null = null;
@@ -572,13 +587,12 @@ export class App {
     #savedSolvers: SavedSolver[] = [];
     /**
      * The name shown in the header: the opened file's name (with
-     * extension) when a file is open, otherwise the workbook's name
-     * ('Untitled' for a blank workbook). It travels with the workbook
-     * in IndexedDB so a reload keeps showing the same name.
+     * extension) when a file is open, otherwise 'Untitled'. In-memory
+     * only — a reload starts empty and shows 'Untitled' again.
      */
     #workbookFileName: string = CONFIG.WORKBOOK_NAME;
 
-    /** Create Univer, load the saved workbook (or a blank one), wire the shell. */
+    /** Create Univer, open a fresh blank workbook, wire the shell. */
     async start(spriteUrl: string): Promise<void> {
         const { univer, univerAPI } = createUniver({
             locale: LocaleType.EN_US,
@@ -681,10 +695,10 @@ export class App {
                 this.handleSavedSolverSelected(name);
             },
             onSaveSolver: (name) => {
-                void this.handleSaveSolver(name);
+                this.handleSaveSolver(name);
             },
             onDeleteSavedSolver: (name) => {
-                void this.handleDeleteSavedSolver(name);
+                this.handleDeleteSavedSolver(name);
             },
             onSolverDialogClosed: () => {
                 this.handleSolverDialogClosed();
@@ -717,29 +731,21 @@ export class App {
             void this.setupGoogleSignIn();
         }
 
-        const saved = await loadSnapshot().catch((error: unknown) => {
-            console.error('Failed to load the saved workbook; starting from a blank workbook.', error);
-            return null;
-        });
-        // A saved workbook brings its Solver parameters with it, so the
-        // dialog reopens prefilled after a reload exactly as it did
-        // before the reload. A record saved before the parameters field
-        // existed loads with null parameters and keeps the old behaviour.
-        if (saved?.solverParams != null) {
-            this.#solverLastParams = saved.solverParams;
+        // Always start empty (Jeff, Dec 19, 2026): no workbook, Solver
+        // parameters, or saved models are loaded from browser storage.
+        // Whatever the user wants back comes from opening their file,
+        // which carries all of it. The legacy autosave database older
+        // builds wrote is deleted so stale sheet data does not linger
+        // in the browser; failure (private mode, another tab holding
+        // it open) is harmless and ignored.
+        try {
+            indexedDB.deleteDatabase(CONFIG.IDB_DB_NAME);
+        } catch {
+            // No IndexedDB in this browser: nothing to clean up.
         }
-        // The saved models travel with the workbook the same way; a
-        // record saved before the field existed loads an empty list.
-        this.#savedSolvers = saved?.savedSolvers ?? [];
-        // The header shows the opened file's name: the stored name when
-        // there is one, else the snapshot's name (a record saved before
-        // the file-name field existed carries the file name without its
-        // extension there), else 'Untitled' for a blank workbook.
-        this.#workbookFileName =
-            saved?.fileName ?? saved?.snapshot.name ?? CONFIG.WORKBOOK_NAME;
         this.#shell.setWorkbookName(this.#workbookFileName);
-        this.openWorkbook(saved?.snapshot ?? buildBlankWorkbookSnapshot());
-        this.setStatus(saved === null ? CONFIG.STATUS_READY : CONFIG.STATUS_RESTORED);
+        this.openWorkbook(buildBlankWorkbookSnapshot());
+        this.setStatus(CONFIG.STATUS_READY);
 
         // Live column resize: dragging a border resizes the column
         // smoothly (see src/live-resize.ts). It listens on the DOM and
@@ -759,57 +765,58 @@ export class App {
         });
 
 
-        window.addEventListener('pagehide', () => {
-            void this.saveWorkbook();
-        });
         this.exposeDebugHandle();
     }
 
-    /** Open a workbook from a snapshot and subscribe the autosave. */
+    /** Open a workbook from a snapshot. Nothing is persisted: the file is the save. */
     private openWorkbook(snapshot: Parameters<FUniver['createWorkbook']>[0]): void {
         if (this.#univerAPI === null) {
             throw new Error('Univer is not started yet.');
         }
         this.#workbook = this.#univerAPI.createWorkbook(snapshot);
-        this.#workbook.onCommandExecuted(() => {
-            this.scheduleAutosave();
-        });
     }
 
-    /** Save the current workbook snapshot, its Solver parameters and saved models, and the opened file's name to IndexedDB. */
-    async saveWorkbook(): Promise<void> {
-        if (this.#workbook === null) {
-            return;
+    /**
+     * The Solver parameters an export should carry: the live dialog
+     * form while the dialog is open (what the user sees is what saves),
+     * otherwise the last-used parameters. Reading the form also
+     * refreshes the remembered parameters, so reopening the dialog
+     * after a save shows the same values that were saved.
+     */
+    private currentSolverParams(): SolverParams | null {
+        if (this.#solverDialogOpen) {
+            const current = this.#shell?.readSolverFormValues();
+            if (current !== undefined) {
+                this.#solverLastParams = {
+                    ...current,
+                    constraints: current.constraints.map((constraint) => ({ ...constraint })),
+                };
+            }
         }
-        try {
-            await saveSnapshot(
-                this.#workbook.save(),
-                this.#solverLastParams,
-                this.#savedSolvers,
-                this.#workbookFileName,
-            );
-            this.setStatus(CONFIG.STATUS_SAVED);
-        } catch (error) {
-            console.error('Failed to save the workbook.', error);
-            this.setStatus(CONFIG.STATUS_SAVE_FAILED);
-        }
+        return this.#solverLastParams;
     }
 
-    /** Schedule a debounced autosave after the latest edit. */
-    private scheduleAutosave(): void {
-        window.clearTimeout(this.#saveTimer);
-        this.#saveTimer = window.setTimeout(() => {
-            void this.saveWorkbook();
-        }, CONFIG.AUTOSAVE_DELAY_MS);
-    }
-
-    /** Export the current workbook as an .xlsx download, with its Solver model. */
+    /**
+     * Save the current workbook as an .xlsx file, with everything:
+     * cells, current Solver parameters, and named saved models. The
+     * Excel solver_* names are scoped to the tab active right now, so
+     * Excel's own Solver model belongs to the tab the user was on;
+     * inside Open Sheet the parameters are unqualified addresses and
+     * always run on whichever tab is active when Solve is clicked.
+     */
     private exportXlsx(): void {
         if (this.#workbook === null) {
             return;
         }
         try {
-            exportSnapshotToXlsx(this.#workbook.save(), this.#solverLastParams);
+            const activeSheetName =
+                this.#workbook.getActiveSheet()?.getSheetName() ?? CONFIG.SHEET_NAME;
+            exportSnapshotToXlsx(
+                this.#workbook.save(),
+                this.currentSolverParams(),
+                this.#savedSolvers,
+                activeSheetName,
+            );
             this.setStatus(CONFIG.STATUS_EXPORTED);
         } catch (error) {
             console.error('Failed to export the workbook.', error);
@@ -817,7 +824,7 @@ export class App {
         }
     }
 
-    /** Replace the current workbook with a snapshot and save it. */
+    /** Replace the current workbook with a snapshot (Open / Reset). */
     private async replaceWorkbook(snapshot: IWorkbookData, status: string): Promise<void> {
         if (this.#univerAPI === null || this.#workbook === null) {
             return;
@@ -832,32 +839,48 @@ export class App {
                 this.handleSolverCancelRun();
             } else {
                 this.#solverRun = null;
-                this.#shell?.closeSolverDialog();
             }
         }
-        window.clearTimeout(this.#saveTimer);
+        // Close the dialog without remembering its form: the caller has
+        // already set the Solver state for the incoming workbook (the
+        // file's, or empty on Reset), and the close handler reading the
+        // old form would resurrect the previous workbook's parameters.
+        // Clearing the open flag first is what tells the handler this
+        // close is a replacement, not the user dismissing the dialog.
+        this.#solverDialogOpen = false;
+        this.#shell?.closeSolverDialog();
         this.#univerAPI.disposeUnit(this.#workbook.getId());
         this.openWorkbook(snapshot);
-        await this.saveWorkbook();
         this.setStatus(status);
     }
 
-    /** True when the current workbook holds any cell value or formula. */
+    /**
+     * True when replacing the workbook would lose work: any cell value
+     * or formula, any Solver parameters with content (including what
+     * is typed in the open dialog right now), or any named saved
+     * model. Solver-only work on a blank sheet still prompts — since
+     * Dec 19 the file is the only save, so discarding it silently
+     * would lose the model exactly like discarding cells.
+     */
     private isWorkbookDirty(): boolean {
         const workbook = this.#workbook;
         if (workbook === null) {
             return false;
         }
-        return snapshotHasData(workbook.save());
+        return (
+            snapshotHasData(workbook.save()) ||
+            solverParamsHasContent(this.currentSolverParams()) ||
+            this.#savedSolvers.length > 0
+        );
     }
 
-    /** Replace the workbook with a fresh blank one. */
+    /** Replace the workbook with a fresh blank one, Solver state included. */
     private async resetWorkbook(): Promise<void> {
-        await deleteSnapshot().catch((error: unknown) => {
-            console.error('Failed to delete the saved snapshot.', error);
-        });
-        // The header goes back to 'Untitled' with the blank workbook;
-        // set it before replaceWorkbook so the save carries the name.
+        // Everything goes: cells, current parameters, saved models,
+        // and the header name. A reset that kept the Solver setup
+        // would surprise exactly like the old reload-restore did.
+        this.#solverLastParams = null;
+        this.#savedSolvers = [];
         this.#workbookFileName = CONFIG.WORKBOOK_NAME;
         this.#shell?.setWorkbookName(this.#workbookFileName);
         await this.replaceWorkbook(buildBlankWorkbookSnapshot(), CONFIG.STATUS_RESET);
@@ -881,6 +904,7 @@ export class App {
             fileName: file.name,
             snapshot: opened.snapshot,
             solverParams: opened.solverParams,
+            savedSolvers: opened.savedSolvers,
         };
         // A blank sheet has nothing to lose, so the file opens at once;
         // a sheet with data asks first (Save / Don't save / Cancel).
@@ -905,14 +929,21 @@ export class App {
         if (decision === 'save') {
             this.exportXlsx();
         }
-        // A file with a saved Solver model prefills the dialog; a file
-        // without one leaves the last-used parameters untouched.
-        if (pending.solverParams !== null) {
-            this.#solverLastParams = { ...pending.solverParams };
-        }
-        // The header shows the opened file's name from here on; set it
-        // before replaceWorkbook so the save carries the name.
-        this.#workbookFileName = pending.fileName;
+        // The Solver state becomes exactly the file's: its parameters
+        // prefill the dialog, its saved models fill the menu, and a
+        // file without them clears both — the previous workbook's
+        // setup must not leak into this one. The parameters are
+        // unqualified addresses, so Solve runs them on whichever tab
+        // is active then, not the tab they were saved on.
+        this.#solverLastParams =
+            pending.solverParams === null ? null : { ...pending.solverParams };
+        this.#savedSolvers = pending.savedSolvers;
+        // The header shows the opened file's name from here on
+        // (truncated to the display cap; written via textContent).
+        this.#workbookFileName = pending.fileName.slice(
+            0,
+            CONFIG.WORKBOOK_MAX_FILE_NAME_LENGTH,
+        );
         this.#shell?.setWorkbookName(this.#workbookFileName);
         await this.replaceWorkbook(pending.snapshot, `Opened ${pending.fileName}.`);
     }
@@ -1052,6 +1083,7 @@ export class App {
 
     /** Open the Solver dialog, prefilled with the last-used parameters. */
     private handleSolverOpen(): void {
+        this.#solverDialogOpen = true;
         this.#shell?.openSolverDialog(
             this.#solverLastParams ?? {
                 objective: '',
@@ -1079,7 +1111,12 @@ export class App {
         }
     }
 
-    /** A saved model was picked from the menu: load it into the dialog. */
+    /**
+     * A saved model was picked from the menu: load it into the dialog.
+     * The parameters are unqualified addresses with no sheet attached,
+     * so loading a model never retargets the tab it was saved on —
+     * Solve runs it on whichever tab is active at that moment.
+     */
     private handleSavedSolverSelected(name: string): void {
         const found = findSavedSolver(this.#savedSolvers, name);
         if (found === undefined) {
@@ -1091,8 +1128,13 @@ export class App {
         });
     }
 
-    /** Save the dialog's current parameters under the typed name. */
-    private async handleSaveSolver(name: string): Promise<void> {
+    /**
+     * Save the dialog's current parameters under the typed name. The
+     * list lives in memory and travels in the saved file; there
+     * is no browser-storage write to fail, so Save always succeeds
+     * once the name is valid.
+     */
+    private handleSaveSolver(name: string): void {
         const trimmed = name.trim();
         if (trimmed === '') {
             this.#shell?.setSolverError('Enter a name to save this Solver setup.');
@@ -1110,36 +1152,26 @@ export class App {
         }
         // Saving overwrites an existing model of the same name
         // (case-insensitive); the dialog's typed-but-unadded constraint
-        // is included, same as the dialog-close save.
+        // is included, same as the dialog-close remember. The saved
+        // form also becomes the current parameters, so a Save
+        // right after Save — dialog still open — carries both.
+        this.#solverLastParams = {
+            ...current,
+            constraints: current.constraints.map((constraint) => ({ ...constraint })),
+        };
         this.#savedSolvers = upsertSavedSolver(this.#savedSolvers, trimmed, {
             ...current,
             constraints: [...current.constraints],
         });
-        try {
-            await saveSavedSolvers(this.#savedSolvers);
-        } catch (error) {
-            console.error('Failed to save the Solver model.', error);
-            this.#shell?.setSolverError('Could not save this Solver setup — see the browser console.');
-            return;
-        }
         this.#shell?.setSolverError(null);
         this.#shell?.refreshSavedSolvers(this.#savedSolvers, trimmed);
-        // Success: the Save button goes disabled until the form changes
-        // again. (Failures above return before this, so a failed save
-        // leaves Save enabled for a retry.)
+        // The Save button goes disabled until the form changes again.
         this.#shell?.markSolverSaved();
     }
 
-    /** Delete the selected saved model. */
-    private async handleDeleteSavedSolver(name: string): Promise<void> {
+    /** Delete the selected saved model (in memory; the next Save reflects it). */
+    private handleDeleteSavedSolver(name: string): void {
         this.#savedSolvers = removeSavedSolver(this.#savedSolvers, name);
-        try {
-            await saveSavedSolvers(this.#savedSolvers);
-        } catch (error) {
-            console.error('Failed to delete the saved Solver model.', error);
-            this.#shell?.setSolverError('Could not delete this Solver setup — see the browser console.');
-            return;
-        }
         this.#shell?.refreshSavedSolvers(this.#savedSolvers, null);
     }
 
@@ -1184,6 +1216,11 @@ export class App {
         values: SolverFormValues,
         constraints: SolverConstraintInput[],
     ): Promise<boolean> {
+        // The run targets the tab active RIGHT NOW (Jeff, Dec 19,
+        // 2026): parameters are unqualified addresses with no sheet
+        // attached — not the tab they were typed, saved, or loaded
+        // from. The model binds to this sheet object for the whole
+        // run, so switching tabs mid-solve does not retarget it.
         const sheet = this.#workbook?.getActiveSheet();
         if (sheet === undefined || sheet === null) {
             this.#shell?.setSolverError('No workbook is open.');
@@ -1550,19 +1587,21 @@ export class App {
     private handleSolverDialogClosed(): void {
         // Remember whatever is in the form — even if the user never
         // clicked Solve — so the dialog reopens prefilled with the
-        // last-used parameters instead of blank defaults. The close
-        // event fires for every close path (Close button, Esc,
-        // programmatic close), so this covers them all. No validation
-        // here: a half-filled form is still worth remembering, and
-        // Solve-time validation is unchanged.
-        const current = this.#shell?.readSolverFormValues();
-        if (current !== undefined) {
-            this.#solverLastParams = { ...current, constraints: [...current.constraints] };
+        // last-used parameters instead of blank defaults, and a
+        // Save carries them. The close event fires for every close
+        // path (Close button, Esc, programmatic close), so this covers
+        // them all. No validation here: a half-filled form is still
+        // worth remembering, and Solve-time validation is unchanged.
+        // Exception: a close during workbook replacement (flag already
+        // cleared by replaceWorkbook) must not resurrect the old
+        // workbook's form over the incoming file's parameters.
+        if (this.#solverDialogOpen) {
+            const current = this.#shell?.readSolverFormValues();
+            if (current !== undefined) {
+                this.#solverLastParams = { ...current, constraints: [...current.constraints] };
+            }
         }
-        // Closing the dialog writes no cells, so no edit would trigger
-        // the autosave — schedule one, so the remembered parameters are
-        // persisted promptly instead of only on the next edit or tab close.
-        this.scheduleAutosave();
+        this.#solverDialogOpen = false;
         if (this.#solverStarting) {
             // Closed while the setup was still running: abandon it so
             // the setup never starts a run nobody can see.
@@ -1589,15 +1628,15 @@ export class App {
 
     private exposeDebugHandle(): void {
         const handle: AiOfficeDebugHandle = {
-            setCell: (address, value) => {
+            setCell: (address, value, sheetName) => {
                 this.#workbook
-                    ?.getSheetByName(CONFIG.SHEET_NAME)
+                    ?.getSheetByName(sheetName ?? CONFIG.SHEET_NAME)
                     ?.getRange(address)
                     .setValue(value);
             },
             getStatus: () => this.#statusMessage,
-            inspectCell: (address) => {
-                const sheet = this.#workbook?.getSheetByName(CONFIG.SHEET_NAME);
+            inspectCell: (address, sheetName) => {
+                const sheet = this.#workbook?.getSheetByName(sheetName ?? CONFIG.SHEET_NAME);
                 if (sheet === null || sheet === undefined) {
                     return null;
                 }
@@ -1670,6 +1709,14 @@ export class App {
             },
             listSheets: () =>
                 this.#workbook?.getSheets().map((sheet) => sheet.getSheetName()) ?? [],
+            getActiveSheetName: () =>
+                this.#workbook?.getActiveSheet()?.getSheetName() ?? null,
+            setActiveSheet: (sheetName) => {
+                const sheet = this.#workbook?.getSheetByName(sheetName);
+                if (sheet !== null && sheet !== undefined) {
+                    this.#workbook?.setActiveSheet(sheet);
+                }
+            },
             getColumnWidth: (column: number) => {
                 const sheet = this.#workbook?.getSheetByName(CONFIG.SHEET_NAME);
                 if (sheet === null || sheet === undefined) {

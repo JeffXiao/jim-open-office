@@ -3,8 +3,9 @@
  * Serves dist/ with `vite preview`, drives the app in headless Chromium,
  * and checks: page load with no console/page errors, the Univer sheet
  * renders, the workbook opens blank (one empty "Sheet1"), a cell edit and a
- * formula recalculate, save/reload persists through IndexedDB, the reset
- * dialog works, and the .xlsx export round-trips with formulas intact.
+ * formula recalculate, File > Save (.xlsx) round-trips with formulas
+ * intact, a reload starts empty again (nothing is kept in the browser —
+ * Jeff, Dec 19, 2026), and the reset dialog works.
  *
  * Run: node tests/verify.mjs
  * Exit code 0 = all checks passed.
@@ -45,7 +46,7 @@ async function waitForServer() {
 /**
  * Choose an item from the menu bar: click the top-level trigger, then
  * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
- * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ * live in the menus now — File > New/Open/Save, Tools > Solver.)
  */
 async function clickMenuItem(page, menuId, itemId) {
     await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
@@ -191,10 +192,7 @@ async function main() {
                 `canvases: ${canvasCount}, container children: ${containerChildren}`,
             );
             const statusText = await page.locator('#status').innerText();
-            // Either is a healthy booted state: autosave may already have
-            // run (800 ms after the load) and overwritten "Ready" with
-            // "Workbook saved." before this check reads the line.
-            check('status line reports ready', /Ready|Workbook saved/.test(statusText), statusText);
+            check('status line reports ready', /Ready/.test(statusText), statusText);
 
             // Desktop layout: the formatting toolbar starts at the left
             // edge (Univer centers it by default; our CSS overrides that
@@ -311,21 +309,8 @@ async function main() {
                 `observed A3: ${JSON.stringify(a3)}`,
             );
 
-            // Autosave (~800 ms) then reload: the edit must persist.
-            await delay(2000);
-            await page.reload({ waitUntil: 'domcontentloaded' });
-            await page.waitForFunction(() => window.__aiOffice !== undefined, null, {
-                timeout: 30000,
-            });
-            const a1AfterReload = await cellRawValue(page, 'A1');
-            const a3AfterReload = await cellRawValue(page, 'A3');
-            check(
-                'save/reload persists the edit (IndexedDB)',
-                a1AfterReload === 2 && a3AfterReload === 5,
-                `A1: ${JSON.stringify(a1AfterReload)}, A3: ${JSON.stringify(a3AfterReload)}`,
-            );
-
-            // Export .xlsx and read it back with SheetJS.
+            // Save .xlsx and read it back with SheetJS. The file is the
+            // only persistence: nothing is autosaved to the browser.
             const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
             await clickMenuItem(page, 'file', 'file-download');
             const download = await downloadPromise;
@@ -351,6 +336,30 @@ async function main() {
                 a1Exported?.v === 2,
                 `A1: ${JSON.stringify(a1Exported)}`,
             );
+
+            // Reload: the site starts empty again (Jeff, Dec 19, 2026).
+            // The edit lives only in the saved file above.
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.waitForFunction(() => window.__aiOffice !== undefined, null, {
+                timeout: 30000,
+            });
+            await page.waitForFunction(
+                () => window.__aiOffice.getStatus().startsWith('Ready'),
+                null,
+                { timeout: 30000 },
+            );
+            const a1AfterReload = await cellRawValue(page, 'A1');
+            const a3AfterReload = await cellRawValue(page, 'A3');
+            check(
+                'reload starts with an empty workbook (no browser storage)',
+                (a1AfterReload === undefined || a1AfterReload === null || a1AfterReload === '') &&
+                    (a3AfterReload === undefined || a3AfterReload === null || a3AfterReload === ''),
+                `A1: ${JSON.stringify(a1AfterReload)}, A3: ${JSON.stringify(a3AfterReload)}`,
+            );
+            // Re-enter the edit for the reset-dialog checks below.
+            await page.evaluate(() => {
+                window.__aiOffice.setCell('A1', 2);
+            });
 
             // File > New save prompt: with data, New asks Save / Don't save /
             // Cancel; on a blank sheet it resets at once with no dialog.

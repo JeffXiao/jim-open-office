@@ -15,24 +15,26 @@ export const CONFIG = Object.freeze({
     UNIVER_VERSION: '1.5.2',
     /** DOM id of the element the Univer editor mounts into. */
     UNIVER_CONTAINER_ID: 'univer-container',
-    /** IndexedDB database / store / key for the workbook snapshot. */
+    /**
+     * Legacy IndexedDB database name. The app no longer saves anything
+     * to the browser (Jeff, Dec 19, 2026: the file is the persistence,
+     * and the site always starts empty) — this name survives only so
+     * startup can delete the stale autosave record older builds left
+     * behind, instead of leaving private sheet data in the browser.
+     */
     IDB_DB_NAME: 'jim-open-office',
-    IDB_STORE_NAME: 'workbooks',
-    IDB_WORKBOOK_KEY: 'workbook',
     /** Workbook and sheet ids (stable across save / reload). */
     WORKBOOK_ID: 'open-sheet-workbook',
     WORKBOOK_NAME: 'Untitled',
     /**
-     * Longest file name kept in the stored record and shown in the
-     * header. File names come from the operating system (255 bytes is
-     * the usual per-name limit), so a stored name longer than this is
-     * treated as corrupt and dropped rather than shown.
+     * Longest opened-file name shown in the header. File names come
+     * from the operating system (255 bytes is the usual per-name
+     * limit); a longer name is truncated for display, never trusted
+     * as markup (the header writes it with textContent).
      */
     WORKBOOK_MAX_FILE_NAME_LENGTH: 255,
     SHEET_ID: 'sheet-1',
     SHEET_NAME: 'Sheet1',
-    /** How long to wait after the last edit before autosaving, in ms. */
-    AUTOSAVE_DELAY_MS: 800,
     /** Solver (gradient L-BFGS + quadratic penalty, Nelder-Mead fallback) tuning. */
     /**
      * Hard cap on gradient-method iterations. Bounds the worst-case solve
@@ -214,7 +216,7 @@ export const CONFIG = Object.freeze({
     /** Sheet limits (Excel-compatible): columns A–XFD, rows 1–1048576. */
     SOLVER_MAX_COLUMNS: 16384,
     SOLVER_MAX_ROWS: 1048576,
-    /** Exported file name. */
+    /** Saved file name (File > Save (.xlsx)). */
     EXPORT_FILE_NAME: 'workbook.xlsx',
     /** File types the Open picker accepts. */
     OPEN_ACCEPT: '.xlsx,.xls',
@@ -227,16 +229,37 @@ export const CONFIG = Object.freeze({
     /**
      * Saved Solver models (the dialog's "Saved model" menu): at most this
      * many named setups are kept with the workbook. The cap bounds the
-     * stored record and keeps the menu usable; the oldest model is
+     * file payload and keeps the menu usable; the oldest model is
      * dropped when a save would exceed it. Pinned by tests.
      */
     SOLVER_MAX_SAVED_MODELS: 50,
     /**
      * Saved Solver models: a name is at most this many characters. The
-     * dialog sets the input's maxlength from it, and stored names longer
-     * than this are dropped when a record is read back. Pinned by tests.
+     * dialog sets the input's maxlength from it, and names longer than
+     * this in a file are dropped on import. Pinned by tests.
      */
     SOLVER_MAX_SAVED_NAME_LENGTH: 100,
+    /**
+     * Longest Solver parameter string (objective, changing range, or one
+     * constraint side) accepted from a file. Real entries are cell
+     * addresses, ranges, and numbers — tens of characters — so anything
+     * longer is corrupt or hostile and the entry is dropped. The cap is
+     * what bounds the saved-models payload a file can make us decode.
+     */
+    SOLVER_MAX_PARAM_TEXT_LENGTH: 256,
+    /** Longest Value Of target text accepted from a file (a number). */
+    SOLVER_MAX_TARGET_TEXT_LENGTH: 64,
+    /**
+     * Saved Solver models travel in the .xlsx as hidden defined names
+     * carrying chunked base64url JSON (see src/solver/saved.ts). One
+     * chunk per name: 512 characters keeps every name's formula short
+     * enough for Excel, and at most 512 chunks (256 Ki characters,
+     * ~192 KiB of JSON) bounds what a hostile file can make the
+     * importer decode. Fifty realistic models are a few tens of KiB,
+     * so the cap is headroom, not a practical limit.
+     */
+    SOLVER_STATE_CHUNK_CHARS: 512,
+    SOLVER_STATE_MAX_CHUNKS: 512,
     /**
      * Google sign-in (optional). Paste the OAuth 2.0 client ID here
      * (ends in .apps.googleusercontent.com; Authorized JavaScript origin
@@ -262,21 +285,18 @@ export const CONFIG = Object.freeze({
     /** Status messages. */
     STATUS_LOADING: 'Loading…',
     STATUS_READY: 'Ready — blank workbook.',
-    STATUS_RESTORED: 'Ready — restored your saved workbook.',
-    STATUS_SAVED: 'Workbook saved.',
-    STATUS_EXPORTED: 'Exported workbook.xlsx.',
-    STATUS_EXPORT_FAILED: 'Export failed — see the browser console.',
+    STATUS_EXPORTED: 'Saved workbook.xlsx.',
+    STATUS_EXPORT_FAILED: 'Save failed — see the browser console.',
     STATUS_RESET: 'Workbook reset to a blank sheet.',
     STATUS_OPEN_FAILED: 'Couldn’t open that file — it may not be a valid spreadsheet file.',
     STATUS_OPEN_TOO_LARGE: 'That spreadsheet is over the 50 MiB import limit.',
-    STATUS_SAVE_FAILED: 'Save failed — see the browser console.',
     STATUS_SIGN_IN_NOT_SET_UP:
         'Google sign-in isn’t set up yet — add a client ID to use it.',
     STATUS_SIGN_IN_UNAVAILABLE:
         'Google sign-in couldn’t load — check your connection, or keep working without signing in.',
     STATUS_SIGN_IN_FAILED:
         'Google sign-in didn’t work — try again or keep working without signing in.',
-    STATUS_SIGNED_OUT: 'Signed out — your workbook stays on this device.',
+    STATUS_SIGNED_OUT: 'Signed out — your workbook is unchanged.',
     STATUS_SOLVER_INVALID: 'Solver parameters are not valid — check the dialog.',
     STATUS_SOLVER_CANCELLED: 'Solver cancelled — original values restored.',
     STATUS_SOLVER_INFEASIBLE:

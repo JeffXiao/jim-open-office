@@ -2,16 +2,17 @@
  * Unit tests for Solver parameter persistence (src/solver/params.ts):
  * the write side that turns the dialog's parameters into Excel's hidden
  * solver_* defined names, and the validation of parameters read back
- * from storage. The key property is the round-trip: names written here
+ * from a file. The key property is the round-trip: names written here
  * must be exactly what extractSolverParams (src/importer.ts) reads
  * back — including through a real SheetJS write + read, the way an
- * exported .xlsx file travels.
+ * saved .xlsx file travels.
  */
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { extractSolverParams } from '../../src/importer';
 import { CONFIG } from '../../src/config';
 import {
+    solverParamsHasContent,
     solverParamsToDefinedNames,
     validateStoredSolverParams,
     type SolverParams,
@@ -501,5 +502,74 @@ describe('validateStoredSolverParams', () => {
             targetValue: 'abc',
         };
         expect(validateStoredSolverParams(stored)).toEqual(stored);
+    });
+});
+
+describe('solverParamsHasContent', () => {
+    const blank: SolverParams = {
+        objective: '',
+        goal: 'max',
+        targetValue: '',
+        changing: '',
+        nonNegative: true,
+        method: 'grg',
+        constraints: [],
+    };
+
+    it('is false for null and for an untouched form', () => {
+        expect(solverParamsHasContent(null)).toBe(false);
+        expect(solverParamsHasContent(blank)).toBe(false);
+        expect(solverParamsHasContent({ ...blank, objective: '   ' })).toBe(false);
+    });
+
+    it('is true when any field holds work', () => {
+        expect(solverParamsHasContent({ ...blank, objective: 'B1' })).toBe(true);
+        expect(solverParamsHasContent({ ...blank, changing: 'A1:A2' })).toBe(true);
+        expect(solverParamsHasContent({ ...blank, targetValue: '0.5' })).toBe(true);
+        expect(
+            solverParamsHasContent({
+                ...blank,
+                constraints: [{ left: 'A1', operator: '>=', right: '0' }],
+            }),
+        ).toBe(true);
+    });
+
+    it('defaults alone (goal, method, non-negative) are not content', () => {
+        expect(
+            solverParamsHasContent({
+                ...blank,
+                goal: 'min',
+                method: 'simplex',
+                nonNegative: false,
+            }),
+        ).toBe(false);
+    });
+});
+
+describe('validateStoredSolverParams string-length caps (file boundary)', () => {
+    it('rejects over-long objective, changing, and target text', () => {
+        const long = 'A'.repeat(CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH + 1);
+        expect(validateStoredSolverParams({ ...jeffsParams(), objective: long })).toBeNull();
+        expect(validateStoredSolverParams({ ...jeffsParams(), changing: long })).toBeNull();
+        expect(
+            validateStoredSolverParams({
+                ...jeffsParams(),
+                targetValue: '9'.repeat(CONFIG.SOLVER_MAX_TARGET_TEXT_LENGTH + 1),
+            }),
+        ).toBeNull();
+    });
+
+    it('drops a constraint with an over-long side, keeps the rest', () => {
+        const long = 'A'.repeat(CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH + 1);
+        const result = validateStoredSolverParams({
+            ...jeffsParams(),
+            constraints: [
+                { left: long, operator: '>=', right: '0' },
+                { left: 'BM31:BM49', operator: '>=', right: '0' },
+            ],
+        });
+        expect(result?.constraints).toEqual([
+            { left: 'BM31:BM49', operator: '>=', right: '0' },
+        ]);
     });
 });

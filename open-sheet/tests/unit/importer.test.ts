@@ -516,7 +516,10 @@ describe('readXlsxFile', () => {
         }
     });
 
-    it('returns no Solver model when the model is on a non-first sheet', async () => {
+    it('returns the Solver model saved on a non-first sheet, unqualified', async () => {
+        // Jeff, Dec 19, 2026: the model runs on the tab active at
+        // Solve time, not the tab it was saved on — so a model saved
+        // on Sheet2 imports as plain addresses instead of being lost.
         const workbook = makeWorkbook({
             Sheet1: XLSX.utils.aoa_to_sheet([[0]]),
             Sheet2: XLSX.utils.aoa_to_sheet([[0]]),
@@ -526,8 +529,11 @@ describe('readXlsxFile', () => {
             { Name: 'solver_adj', Ref: 'Sheet2!$A$1:$A$2' },
         ]);
         const bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-        const { solverParams } = await readXlsxFile(new File([bytes], 'model.xlsx'));
-        expect(solverParams).toBeNull();
+        const { solverParams, savedSolvers } = await readXlsxFile(
+            new File([bytes], 'model.xlsx'),
+        );
+        expect(solverParams).toMatchObject({ objective: 'B1', changing: 'A1:A2' });
+        expect(savedSolvers).toEqual([]);
     });
 
     it('returns the Solver model when the first sheet name needs quoting', async () => {
@@ -697,7 +703,7 @@ describe('extractSolverParams', () => {
         });
     });
 
-    it('ignores a model saved on another sheet', () => {
+    it('imports a model saved on another sheet as unqualified addresses', () => {
         const workbook = makeWorkbook({
             Sheet1: XLSX.utils.aoa_to_sheet([[1]]),
             Sheet2: XLSX.utils.aoa_to_sheet([[2]]),
@@ -706,7 +712,43 @@ describe('extractSolverParams', () => {
             { Name: 'solver_opt', Ref: 'Sheet2!$B$1' },
             { Name: 'solver_adj', Ref: 'Sheet2!$A$1:$A$2' },
         ]);
+        expect(extractSolverParams(workbook)).toMatchObject({
+            objective: 'B1',
+            changing: 'A1:A2',
+        });
+    });
+
+    it('rejects a model whose objective and changing cells are on different sheets', () => {
+        const workbook = makeWorkbook({
+            Sheet1: XLSX.utils.aoa_to_sheet([[1]]),
+            Sheet2: XLSX.utils.aoa_to_sheet([[2]]),
+        });
+        setSolverNames(workbook, [
+            { Name: 'solver_opt', Ref: 'Sheet2!$B$1' },
+            { Name: 'solver_adj', Ref: 'Sheet1!$A$1:$A$2' },
+        ]);
         expect(extractSolverParams(workbook)).toBeNull();
+    });
+
+    it('skips a constraint pointing at a different sheet than the model', () => {
+        const workbook = makeWorkbook({
+            Sheet1: XLSX.utils.aoa_to_sheet([[1]]),
+            Sheet2: XLSX.utils.aoa_to_sheet([[2]]),
+        });
+        setSolverNames(workbook, [
+            { Name: 'solver_opt', Ref: 'Sheet2!$B$1' },
+            { Name: 'solver_adj', Ref: 'Sheet2!$A$1:$A$2' },
+            { Name: 'solver_num', Ref: '2' },
+            { Name: 'solver_lhs1', Ref: 'Sheet2!$A$1:$A$2' },
+            { Name: 'solver_rel1', Ref: '1' },
+            { Name: 'solver_rhs1', Ref: '1' },
+            { Name: 'solver_lhs2', Ref: 'Sheet1!$A$1' },
+            { Name: 'solver_rel2', Ref: '1' },
+            { Name: 'solver_rhs2', Ref: '1' },
+        ]);
+        expect(extractSolverParams(workbook)?.constraints).toEqual([
+            { left: 'A1:A2', operator: '<=', right: '1' },
+        ]);
     });
 
     it('reads mixed-case defined names (case-insensitive lookup)', () => {

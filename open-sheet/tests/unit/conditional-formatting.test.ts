@@ -582,7 +582,7 @@ class CfHarness {
     }
 
     /**
-     * The full workbook snapshot the app autosaves (rules live in resources).
+     * The full workbook snapshot (rules live in resources).
      * This is the same call the facade's FWorkbook.save() makes; the plain
      * model save() would drop the CF resources.
      */
@@ -1048,8 +1048,8 @@ describe('conditional formatting rules', () => {
         } finally {
             harness.dispose();
         }
-        // Restore from the saved snapshot in a fresh Univer, as the app
-        // does when it reloads from IndexedDB.
+        // Restore from the snapshot in a fresh Univer (snapshot
+        // round-trip; the app itself starts empty on reload).
         const restored = new CfHarness({ snapshot: saved });
         try {
             expect(restored.listRules()).toHaveLength(1);
@@ -2361,8 +2361,7 @@ describe('persistence', () => {
             await harness.expectMatch(0, 0, 1);
             const saved = harness.saveSnapshot();
             // Same Univer, no reload: dispose the unit and recreate it
-            // from the snapshot the app autosaved — the IndexedDB path
-            // without a page refresh.
+            // from the snapshot.
             await harness.replaceWithSnapshot(saved);
             expect(harness.listRules()).toHaveLength(2);
             await harness.expectMatch(0, 0, 1);

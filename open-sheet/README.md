@@ -40,15 +40,17 @@ integrity hash when installing dependencies.
 
 - A working Univer Sheets editor (create/edit cells, formulas with
   recalculation, bold and number formats, row/column sizing).
-- A blank workbook on open (one empty sheet, "Sheet1"). Nothing is
-  pre-loaded; the user builds their own sheet.
-- Save/reload from IndexedDB (autosave ~800 ms after the last edit, plus a
-  save on page hide).
-- One-click .xlsx export via SheetJS, with formulas preserved so Excel
-  recalculates.
-- Open accepts .xlsx and .xls files up to 50 MiB. The header shows the
-  opened file's name (with extension) instead of the framework name, and
-  keeps showing it after a reload; a blank workbook shows "Untitled".
+- A blank workbook on open (one empty sheet, "Sheet1"), every time:
+  nothing is loaded from browser storage, and nothing is saved there
+  either. The file is the only persistence — work that is not saved
+  to a file is gone on reload (the legacy autosave database older
+  builds wrote is deleted at startup).
+- File > Save (.xlsx) saves everything via SheetJS: cells with
+  formulas preserved so Excel recalculates, the current Solver
+  parameters, and the named saved Solver models (see "Solver").
+- Open accepts .xlsx and .xls files up to 50 MiB and restores all of
+  that. The header shows the opened file's name (with extension)
+  instead of the framework name; a blank workbook shows "Untitled".
 - Conditional formatting (single-color highlight rules) — see
   "Conditional formatting" below.
 - A Google Sheets-style app shell: title and account on the first header
@@ -86,8 +88,8 @@ integrity hash when installing dependencies.
   in `src/config.ts`. No client secret is used or needed on a static site.
 - Signing in only identifies the user (name, email, avatar from the Google
   ID token, whose issuer and expiry are checked in the browser). It does not
-  lock the sheet and does not separate workbooks per user — the workbook in
-  IndexedDB stays on the device either way. A purely client-side gate cannot
+  lock the sheet and does not separate workbooks per user — the workbook
+  lives only in the page and in files the user saves. A purely client-side gate cannot
   truly enforce access; real enforcement needs a backend, which Phase 1
   does not have.
 - The identity lives in sessionStorage, so closing the tab signs the user
@@ -117,10 +119,9 @@ Univer, not by our code.
 | `src/main.ts` | Entry: imports CSS, starts the App. |
 | `src/app.ts` | The App — owns Univer, the workbook, and the shell. |
 | `src/auth.ts` | Optional Google sign-in (GIS): token decoding, session, button. |
-| `src/config.ts` | Frozen constants (ids, IndexedDB names, status text). |
+| `src/config.ts` | Frozen constants (ids, caps, status text). |
 | `src/blank-workbook.ts` | Builds the blank workbook snapshot (pure data). |
-| `src/storage.ts` | IndexedDB save/load/delete of the snapshot. |
-| `src/exporter.ts` | Snapshot → SheetJS .xlsx (formulas preserved). |
+| `src/exporter.ts` | Snapshot + Solver state → SheetJS .xlsx (formulas preserved). |
 | `src/importer.ts` | Local .xlsx/.xls file → snapshot (the exporter's mirror). |
 | `src/ui.ts` | Header shell, status live region, reset, open, and Solver dialogs. |
 | `src/menu-bar.ts` | The menu bar: model as data, popover dropdowns and submenus, swatch grids, keyboard/hover behaviour. |
@@ -144,10 +145,10 @@ Two layers, each covering what the other cannot reach:
   no Sharpe content can come back), the .xlsx exporter (cell types,
   formulas with cached values, number formats, column widths, used range,
   multiple sheets), the .xlsx importer (values, formulas, formats, column
-  widths, multiple sheets, grid growth, an export→import round-trip, and
-  the saved Solver model in a file's defined names),
-  IndexedDB persistence (save/load/overwrite/delete, against a minimal
-  in-memory IndexedDB stand-in), Google sign-in token decoding
+  widths, multiple sheets, grid growth, an export→import round-trip,
+  the saved Solver model in a file's defined names, and the chunked
+  saved-models payload including hostile-input rejection),
+  Google sign-in token decoding
   (valid, wrong-issuer, expired, and malformed tokens), and the Solver
   engine and address parsing (Rosenbrock and quadratic minima, a
   constrained optimum, bounds, infeasible and unbounded problems,
@@ -162,7 +163,7 @@ Two layers, each covering what the other cannot reach:
   instead of asserting immediately after a change.
 - `node tests/verify.mjs` — the served-build check (Playwright): the app
   boots in a real browser, the Univer sheet renders, formulas recalculate,
-  save/reload persists, export downloads, and the reset dialog works.
+  Save (.xlsx) round-trips, a reload starts empty, and the reset dialog works.
   The browser parts the unit tests cannot reach — the Univer editor itself
   and the menu-bar/dialog shell — are covered here, not by fakes.
 - `npx vite build --outDir dist-menu-bar && node tests/verify-menu-bar.mjs`
@@ -174,22 +175,22 @@ Two layers, each covering what the other cannot reach:
   every font/size/swatch, borders, alignment, wrap, rotation, merge,
   number formats, zoom levels, fullscreen, every Insert > Function,
   Data Bar/Icon Set editors, the curated toolbar icons, freeze/gridlines,
-  inserted rows/columns shifting values, Solver, About, Download, Open,
+  inserted rows/columns shifting values, Solver, About, Save, Open,
   New. The dist-menu-bar build deletes itself at the end of the run.
 - `npx vite build --outDir dist-import && node tests/verify-import.mjs` —
   the Open flow in a real browser (its own port, 4174, so it never clashes
   with the main harness): picking a file asks for confirmation, Cancel
   leaves the workbook untouched, Confirm replaces it with the file's
-  contents (values, a recalculated formula, a formatted cell), and the
-  import survives a reload. Delete `dist-import/` afterwards — it is a
+  contents (values, a recalculated formula, a formatted cell), and a
+  reload starts empty. Delete `dist-import/` afterwards — it is a
   verification artifact, not part of the project.
 - `npx vite build --outDir dist-cf && node tests/verify-cf.mjs` —
   conditional formatting in a real browser (its own port, 4176): the
   Format button opens the rules panel, the panel's + opens the rule
   editor, the editor's fill-color button opens the preset-swatches
   palette with More Colors, a rule added through the test hook fills the
-  matching cell, editing the rule flips the match, the rule survives a
-  reload, and deleting it clears the fill. Delete `dist-cf/` afterwards
+  matching cell, editing the rule flips the match, a reload starts
+  empty, and deleting it clears the fill. Delete `dist-cf/` afterwards
   — it is a verification artifact, not part of the project.
 
 ## Conditional formatting
@@ -232,16 +233,16 @@ the Univer docs page claiming case-insensitive matching.
 Precedence: when several rules match a cell, the newest rule wins each
 style property; a rule with **Stop If True** suppresses all lower rules.
 
-Persistence: rules live in the workbook snapshot's `resources`, so the
-IndexedDB autosave keeps them and a reload restores them (verified by
-the unit round-trip test and the served-build harness).
+Persistence: rules live in the workbook snapshot's `resources` for as
+long as the workbook is open. Nothing is saved to the browser, so a
+reload starts without them.
 
 Export/import: **rules do not survive .xlsx export or import.** SheetJS
 (Community Edition) has no conditional-formatting support, so the
 exporter writes values, formulas, and cell styles only — verified by
 exporting a workbook with a rule and grepping the unzipped .xlsx for
-`<conditionalFormatting` (absent). A rule survives in the browser
-workbook but not in an exported file, and an imported file's rules are
+`<conditionalFormatting` (absent). A rule survives in the open
+workbook but not in a saved file, and an imported file's rules are
 not read.
 
 Safety: custom-formula rules are evaluated by Univer's formula engine,
@@ -250,8 +251,7 @@ to the sheet by the plugin when it evaluates, so a rule stored with a
 range larger than the sheet cannot make evaluation loop over cells that
 do not exist. The .xlsx importer does not parse conditional formatting
 (SheetJS has no support for it), so no rule data enters the app from a
-file; rules only come from the panel, the test hook, or the user's own
-IndexedDB snapshot.
+file; rules only come from the panel or the test hook.
 
 Test hook: `window.__aiOffice` also exposes `{ listCfRules(),
 addCfRule(rule), setCfRule(cfId, rule), deleteCfRule(cfId),
@@ -276,20 +276,22 @@ at in the sheet before choosing Keep Solution or Restore Original Values.
 Esc or the Close button dismisses it; dismissing after a solve keeps the
 solution (the same as Keep Solution), while dismissing mid-solve cancels
 the run and restores the original values. The dialog remembers its
-parameters when it closes — even without solving — and they are saved
-with the workbook, so reopening the sheet later reopens the dialog
-prefilled: in the browser they travel as a field on the saved record
-(Univer's snapshot has no place for defined names), and an exported
-.xlsx carries them as Excel's own hidden `solver_*` defined names, so
-opening the exported file — here or in Excel — prefills the dialog from
-them. A half-filled form is remembered in the dialog but writes no
-names into an exported file, so a file never carries a broken model.
-Parameters persist 800ms after the dialog closes (the autosave delay),
-the same window cell edits have: closing the tab inside that window
-can still lose them, as it can a just-typed cell. Opening an .xlsx that carries
-a saved Excel Solver model (the `solver_*` defined names) prefills the
-dialog with that model — objective, goal, changing cells, constraints,
-non-negative, and method; a file without one leaves the dialog as it was.
+parameters when it closes — even without solving. Saving the file
+(File > Save (.xlsx)) saves everything: a complete model travels as
+Excel's own hidden `solver_*` defined names scoped to the tab active
+at save time, so opening the saved file — here or in Excel — prefills
+the dialog from them; a half-filled form travels in the saved-models
+payload below instead, so it is not lost either. Saving while the
+dialog is still open carries what is in the form right then.
+Opening an .xlsx that carries a saved Excel Solver model (the
+`solver_*` defined names, saved on any tab) prefills the dialog with
+that model — objective, goal, changing cells, constraints,
+non-negative, and method; a file without one clears the dialog.
+Sheet targeting: parameters are unqualified addresses, so Solve
+always runs on the tab active when it is clicked — never the tab the
+model was typed, saved, or loaded from. Switching tabs and running
+the Solver acts on the new tab; switching mid-solve does not
+retarget the run.
 The engine is a gradient-based optimizer (L-BFGS, the GRG path) with a
 quadratic penalty for constraints, plus a sum-preserving transfer polish
 for boundary optima; Nelder-Mead remains as a fallback path. The gradient
@@ -339,16 +341,15 @@ that already exists overwrites it. Pick a name from the menu to load
 that setup into every dialog field. Delete removes the selected
 model. The menu resets to the placeholder each time the dialog opens
 — it is a way to load a setup, not a display of what is currently in
-the form. Saved models live in the browser's IndexedDB with the
-workbook (the same record as the snapshot and the last-used
-parameters) and are saved immediately when you click Save or Delete,
-not on the autosave delay. Limits: at most 50 saved models, and a
-name is at most 100 characters (the oldest model is dropped when a
-save would exceed 50). They do **not** travel in an exported .xlsx
-file — the export still writes `solver_*` names for the
-current/last-used parameters only — so a model saved here is
-available in this browser only, and is lost if the browser's stored
-data is cleared.
+the form. Saved models travel in the saved .xlsx file: Excel has no
+place for named Solver models, so they ride as hidden defined names
+(`opensheet_solver_state_*`) carrying chunked base64url JSON, bounded
+and validated on import like any other file data. Opening the file
+restores the list exactly; opening a file without them clears it.
+Limits: at most 50 saved models, and a name is at most 100
+characters (the oldest model is dropped when a save would exceed
+50). Like the current parameters, a loaded model runs on whichever
+tab is active when Solve is clicked.
 
 ## How the Solver works
 

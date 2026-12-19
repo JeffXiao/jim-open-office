@@ -195,7 +195,7 @@ export type Shell = {
 /**
  * All account-toolbar buttons carry one of these actions. Open, Export,
  * Reset, and Solver used to be toolbar buttons too; they live in the
- * menu bar now (File > New/Open/Download, Tools > Solver), so their old
+ * menu bar now (File > New/Open/Save, Tools > Solver), so their old
  * data-action values are no longer handled here.
  */
 const TOOLBAR_ACTIONS = ['signin', 'signout'] as const;

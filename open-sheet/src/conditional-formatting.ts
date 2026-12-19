@@ -11,10 +11,11 @@
  * them in: opening the panel, and the debug handle's rule helpers.
  *
  * Persistence: the plugin stores its rules in the workbook snapshot's
- * `resources` (via Univer's plugin-resource mechanism), so the IndexedDB
- * autosave keeps them and a reload restores them. The .xlsx export does
- * NOT keep them — SheetJS has no conditional-formatting support — so a
- * rule survives in the browser workbook but not in an exported file.
+ * `resources` (via Univer's plugin-resource mechanism), so they live
+ * as long as the workbook is open. The .xlsx export does NOT keep
+ * them — SheetJS has no conditional-formatting support — and nothing
+ * is saved to the browser, so a rule survives neither a saved file
+ * nor a reload (known limit, documented in the README).
  * Custom-formula rules are evaluated by Univer's formula engine, never by
  * eval or new Function on user text.
  */

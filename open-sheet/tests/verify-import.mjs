@@ -9,8 +9,8 @@
  * checks the save prompt: Cancel leaves the workbook untouched, Save a
  * copy downloads the current workbook then opens the file, Don't save
  * opens the file without downloading, and opening on a blank sheet asks
- * nothing. The import (values, a recalculated formula, and the formatted
- * cell) survives a reload.
+ * nothing. A reload starts empty again (nothing is kept in the
+ * browser — Jeff, Dec 19, 2026).
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -45,7 +45,7 @@ function check(name, ok, detail = '') {
 /**
  * Choose an item from the menu bar: click the top-level trigger, then
  * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
- * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ * live in the menus now — File > New/Open/Save, Tools > Solver.)
  */
 async function clickMenuItem(page, menuId, itemId) {
     await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
@@ -229,7 +229,8 @@ try {
         .catch(() => {});
     check("Don't save opens the file, discarding the marker", (await inspect('A1'))?.rawValue === 2);
 
-    // The import persists: reload and the imported values are still there.
+    // A reload starts empty: the import lives only in the file, and
+    // the header goes back to Untitled (Jeff, Dec 19, 2026).
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
     await page.waitForFunction(
@@ -237,12 +238,19 @@ try {
         null,
         { timeout: 15000 },
     );
-    check('import survives a reload (A1 still 2)', (await inspect('A1'))?.rawValue === 2);
+    const a1AfterReload = (await inspect('A1'))?.rawValue;
     check(
-        'header still shows the opened file name after reload',
-        (await page.locator('#workbook-name').textContent()) === 'import-fixture.xlsx',
+        'reload starts empty (imported A1 gone)',
+        a1AfterReload === undefined || a1AfterReload === null || a1AfterReload === '',
+        `A1: ${JSON.stringify(a1AfterReload)}`,
+    );
+    check(
+        'header shows Untitled after reload',
+        (await page.locator('#workbook-name').textContent()) === 'Untitled',
         (await page.locator('#workbook-name').textContent()) ?? '',
     );
+    // Re-enter a value so the reset-dialog checks below have data.
+    await page.evaluate(() => window.__aiOffice.setCell('A1', 2));
 
     // Opening a file on a blank sheet asks nothing: File > New to blank first,
     // then pick the file — no open dialog, the file opens at once.

@@ -250,7 +250,7 @@ try {
         return result;
     });
     const expectedContents = {
-        'menu-file': ['New [reset]', 'Open… [open]', '—', 'Download (.xlsx) [download]'],
+        'menu-file': ['New [reset]', 'Open… [open]', '—', 'Save (.xlsx) [download]'],
         'menu-edit': [
             'Undo', 'Redo', '—', 'Cut', 'Copy', 'Paste', 'Paste special ›', '—',
             'Format painter', 'Delete values',
@@ -1252,12 +1252,12 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
 
-    // ---- File: Download, Open, New. ----
+    // ---- File: Save, Open, New. ----
     const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
     await clickMenuItem('file', 'file-download');
     const download = await downloadPromise;
     check(
-        'File > Download (.xlsx) downloads the workbook',
+        'File > Save (.xlsx) saves the workbook',
         download.suggestedFilename().endsWith('.xlsx'),
         download.suggestedFilename(),
     );

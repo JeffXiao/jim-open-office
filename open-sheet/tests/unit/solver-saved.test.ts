@@ -1,7 +1,8 @@
 /**
  * Unit tests for named Solver models (src/solver/saved.ts): the
- * validation of a saved-models list read back from storage, and the
- * pure upsert / remove / find helpers the dialog uses.
+ * validation of a saved-models list read back from a file, the pure
+ * upsert / remove / find helpers the dialog uses, and the chunked
+ * defined-name encoding that carries the models in the .xlsx.
  *
  * Cell references here are synthetic (A1, B2:B5) — never a real
  * workbook's model cells. "Sharpe" appears only as a saved-model
@@ -11,8 +12,10 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
+    extractSolverFileState,
     findSavedSolver,
     removeSavedSolver,
+    solverStateToDefinedNames,
     upsertSavedSolver,
     validateStoredSavedSolvers,
     type SavedSolver,
@@ -292,5 +295,147 @@ describe('findSavedSolver', () => {
         const list: SavedSolver[] = [{ name: 'Sharpe', params: validParams() }];
         expect(findSavedSolver(list, 'Nope')).toBeUndefined();
         expect(findSavedSolver([], 'Sharpe')).toBeUndefined();
+    });
+});
+
+describe('solverStateToDefinedNames / extractSolverFileState', () => {
+    it('writes no names when there is nothing to carry', () => {
+        expect(solverStateToDefinedNames({ current: null, models: [] })).toEqual([]);
+    });
+
+    it('round-trips saved models, including non-ASCII names', () => {
+        const models: SavedSolver[] = [
+            { name: 'Sharpe', params: validParams() },
+            { name: '组合优化 "quoted"', params: otherParams() },
+        ];
+        const names = solverStateToDefinedNames({ current: null, models });
+        expect(names.length).toBeGreaterThan(1);
+        expect(names.every((name) => name.Hidden)).toBe(true);
+        expect(extractSolverFileState(names)).toEqual({ current: null, models });
+    });
+
+    it('round-trips a half-filled current form alongside the models', () => {
+        const current: SolverParams = { ...validParams(), changing: '' };
+        const names = solverStateToDefinedNames({
+            current,
+            models: [{ name: 'Sharpe', params: validParams() }],
+        });
+        expect(extractSolverFileState(names)?.current).toEqual(current);
+    });
+
+    it('chunks a large payload across many names, each within the chunk cap', () => {
+        const models: SavedSolver[] = Array.from({ length: 50 }, (_, index) => ({
+            name: `Model ${index}`,
+            params: {
+                ...validParams(),
+                constraints: Array.from({ length: 20 }, () => ({
+                    left: 'B2:B5',
+                    operator: '>=',
+                    right: '0',
+                })),
+            },
+        }));
+        const names = solverStateToDefinedNames({ current: null, models });
+        expect(names.length).toBeGreaterThan(2);
+        for (const name of names.slice(1)) {
+            // Quoted chunk: cap plus the two quote characters.
+            expect(name.Ref.length).toBeLessThanOrEqual(CONFIG.SOLVER_STATE_CHUNK_CHARS + 2);
+        }
+        expect(extractSolverFileState(names)?.models).toEqual(models);
+    });
+
+    it('returns null for a file with no payload (Excel or older export)', () => {
+        expect(extractSolverFileState(undefined)).toBeNull();
+        expect(extractSolverFileState([])).toBeNull();
+        expect(
+            extractSolverFileState([{ Name: 'solver_opt', Ref: 'Sheet1!$B$1' }]),
+        ).toBeNull();
+    });
+
+    it('rejects a hostile chunk count without reading chunks', () => {
+        for (const ref of ['0', '-1', '1.5', '999999', 'not-a-number']) {
+            expect(
+                extractSolverFileState([{ Name: 'opensheet_solver_state_num', Ref: ref }]),
+            ).toBeNull();
+        }
+        expect(
+            extractSolverFileState([
+                {
+                    Name: 'opensheet_solver_state_num',
+                    Ref: String(CONFIG.SOLVER_STATE_MAX_CHUNKS + 1),
+                },
+            ]),
+        ).toBeNull();
+    });
+
+    it('rejects missing, unquoted, oversized, or non-base64url chunks', () => {
+        const good = solverStateToDefinedNames({
+            current: null,
+            models: [{ name: 'Sharpe', params: validParams() }],
+        });
+        // Missing a chunk.
+        expect(extractSolverFileState(good.slice(0, -1))).toBeNull();
+        // Unquoted chunk (a cell ref is not our payload).
+        const unquoted = good.map((name, index) =>
+            index === 1 ? { ...name, Ref: 'Sheet1!$A$1' } : name,
+        );
+        expect(extractSolverFileState(unquoted)).toBeNull();
+        // Oversized chunk.
+        const oversized = good.map((name, index) =>
+            index === 1
+                ? { ...name, Ref: `"${'A'.repeat(CONFIG.SOLVER_STATE_CHUNK_CHARS + 1)}"` }
+                : name,
+        );
+        expect(extractSolverFileState(oversized)).toBeNull();
+        // Characters outside the base64url alphabet.
+        const badChars = good.map((name, index) =>
+            index === 1 ? { ...name, Ref: '"not base64!!"' } : name,
+        );
+        expect(extractSolverFileState(badChars)).toBeNull();
+    });
+
+    it('rejects a payload that is not our versioned JSON', () => {
+        const encode = (text: string) => {
+            const bytes = new TextEncoder().encode(text);
+            let binary = '';
+            for (const byte of bytes) binary += String.fromCharCode(byte);
+            const chunk = btoa(binary)
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_')
+                .replace(/=+$/, '');
+            return [
+                { Name: 'opensheet_solver_state_num', Ref: '1' },
+                { Name: 'opensheet_solver_state_1', Ref: `"${chunk}"` },
+            ];
+        };
+        expect(extractSolverFileState(encode('not json'))).toBeNull();
+        expect(extractSolverFileState(encode('{"v":2,"models":[]}'))).toBeNull();
+        expect(extractSolverFileState(encode('[1,2,3]'))).toBeNull();
+    });
+
+    it('drops invalid models inside an otherwise valid payload', () => {
+        const names = solverStateToDefinedNames({
+            current: null,
+            models: [{ name: 'Sharpe', params: validParams() }],
+        });
+        const state = extractSolverFileState(names);
+        expect(state?.models).toHaveLength(1);
+        // A payload whose models fail validation yields an empty list,
+        // not a crash: build one by hand through the encoder's shape.
+        const payload = JSON.stringify({
+            v: 1,
+            current: { objective: 42 },
+            models: [{ name: '', params: validParams() }, 'garbage'],
+        });
+        const bytes = new TextEncoder().encode(payload);
+        let binary = '';
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        const chunk = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        expect(
+            extractSolverFileState([
+                { Name: 'opensheet_solver_state_num', Ref: '1' },
+                { Name: 'opensheet_solver_state_1', Ref: `"${chunk}"` },
+            ]),
+        ).toEqual({ current: null, models: [] });
     });
 });

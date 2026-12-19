@@ -25,6 +25,7 @@ import {
     parseRange,
     rangeSize,
 } from './solver/model';
+import { extractSolverFileState, type SavedSolver } from './solver/saved';
 
 /** What the Solver dialog needs, as imported from a saved Solver model. */
 export type ImportedSolverParams = {
@@ -190,10 +191,17 @@ function stripExtension(fileName: string): string {
  * 2 = Min, 3 = Value Of; solver_eng is 1 = GRG Nonlinear, 2 = Simplex LP,
  * 3 = Evolutionary; solver_neg is 1 = non-negative on. The refs carry the
  * sheet name (Sheet1!$BM$60) and the constants are bare numbers ("1").
- * Returns null when the workbook has no usable Solver model — the dialog
- * then keeps its defaults. A model is only imported when its refs point
- * at the first sheet, which is the one the app opens active; the Solver
- * always runs on the active sheet.
+ * Returns null when the workbook has no usable Solver model.
+ *
+ * Sheet targeting (Jeff, Dec 19, 2026): the model may have been saved
+ * on any tab — Excel scopes solver_* names to the tab they were saved
+ * on — so refs on any ONE sheet import, with the sheet prefix stripped.
+ * The parameters are unqualified addresses from here on, and the
+ * Solver always runs them on whichever tab is active when Solve is
+ * clicked, never on the tab the model was saved on. Refs spanning two
+ * sheets cannot be one Excel model, so objective/changing on
+ * different sheets reject the model, and a constraint pointing at a
+ * different sheet than the objective is skipped.
  */
 export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverParams | null {
     const names = workbook.Workbook?.Names;
@@ -206,7 +214,6 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
             byName.set(entry.Name.toLowerCase(), entry.Ref);
         }
     }
-    const firstSheet = workbook.SheetNames[0] ?? '';
 
     /**
      * The sheet a ref points at (null when the ref has no sheet prefix).
@@ -225,10 +232,20 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
         }
         return sheet;
     };
-    /** A ref usable for this workbook: on the first sheet, or sheet-less. */
-    const onFirstSheet = (ref: string): boolean => {
+    // The sheet the model was saved on, from the objective ref (the
+    // changing ref is the fallback when the objective is sheet-less).
+    // Null when neither carries a sheet: then every sheet-less ref is
+    // usable and the first sheeted constraint sets no precedent — it
+    // is skipped below only when it disagrees with a known model sheet.
+    const objectiveRef = byName.get('solver_opt');
+    const changingRef = byName.get('solver_adj');
+    const modelSheet =
+        (objectiveRef === undefined ? null : sheetOf(objectiveRef)) ??
+        (changingRef === undefined ? null : sheetOf(changingRef));
+    /** A ref usable for this model: sheet-less, or on the model's sheet. */
+    const onModelSheet = (ref: string): boolean => {
         const sheet = sheetOf(ref);
-        return sheet === null || sheet === firstSheet;
+        return sheet === null || modelSheet === null || sheet === modelSheet;
     };
     /** Drop the sheet prefix (up to the last '!') and any $ markers. */
     const bareAddress = (ref: string): string => {
@@ -237,7 +254,7 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
     };
     /** A ref as a cell address, normalized (BM60), or null. */
     const refToCell = (ref: string | undefined): string | null => {
-        if (ref === undefined || !onFirstSheet(ref)) {
+        if (ref === undefined || !onModelSheet(ref)) {
             return null;
         }
         const cell = parseCellAddress(bareAddress(ref));
@@ -247,7 +264,7 @@ export function extractSolverParams(workbook: XLSX.WorkBook): ImportedSolverPara
     };
     /** A ref as a range, normalized (BM31:BM49, or BM50 alone), or null. */
     const refToRange = (ref: string | undefined): string | null => {
-        if (ref === undefined || !onFirstSheet(ref)) {
+        if (ref === undefined || !onModelSheet(ref)) {
             return null;
         }
         const range = parseRange(bareAddress(ref));
@@ -363,14 +380,23 @@ function hasMagic(bytes: Uint8Array, magic: number[]): boolean {
 
 /**
  * Read a local .xlsx/.xls file into a Univer snapshot (browser only),
- * plus the saved Solver model when the file has one. SheetJS silently
- * "parses" non-spreadsheet bytes as a one-cell sheet, so the format is
- * checked first: a real file starts with the ZIP or OLE2 magic and
- * contains at least one sheet.
+ * plus its Solver state: the current parameters and the named saved
+ * models. SheetJS silently "parses" non-spreadsheet bytes as a
+ * one-cell sheet, so the format is checked first: a real file starts
+ * with the ZIP or OLE2 magic and contains at least one sheet.
+ *
+ * Current-parameter precedence: Excel's solver_* names first (they
+ * are what Excel itself maintains, so a file edited in Excel imports
+ * Excel's model), then the half-filled form carried in our payload
+ * (only written when solver_* could not describe it). A file with
+ * neither — an older export or a plain Excel file — imports with no
+ * parameters and no saved models, and the app clears its Solver
+ * state to match the file.
  */
 export async function readXlsxFile(file: File): Promise<{
     snapshot: IWorkbookData;
     solverParams: ImportedSolverParams | null;
+    savedSolvers: SavedSolver[];
 }> {
     if (file.size > CONFIG.OPEN_MAX_FILE_BYTES) {
         throw new Error('The selected spreadsheet is too large to open.');
@@ -384,8 +410,10 @@ export async function readXlsxFile(file: File): Promise<{
     if (workbook.SheetNames.length === 0) {
         throw new Error(`"${file.name}" contains no sheets.`);
     }
+    const fileState = extractSolverFileState(workbook.Workbook?.Names);
     return {
         snapshot: xlsxWorkbookToSnapshot(workbook, stripExtension(file.name)),
-        solverParams: extractSolverParams(workbook),
+        solverParams: extractSolverParams(workbook) ?? fileState?.current ?? null,
+        savedSolvers: fileState?.models ?? [],
     };
 }

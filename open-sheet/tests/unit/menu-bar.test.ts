@@ -140,8 +140,8 @@ describe('MENU_BAR_MODEL structure', () => {
 });
 
 describe('MENU_BAR_MODEL contents', () => {
-    it('File groups New, Open, and Download', () => {
-        expect(labelsOf('file')).toEqual(['New', 'Open…', '—', 'Download (.xlsx)']);
+    it('File groups New, Open, and Save', () => {
+        expect(labelsOf('file')).toEqual(['New', 'Open…', '—', 'Save (.xlsx)']);
     });
 
     it('Edit groups undo/redo, clipboard with Paste special, format painter, Delete values', () => {

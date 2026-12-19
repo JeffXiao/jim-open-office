@@ -1,14 +1,15 @@
 /**
  * Solver parameters as stored data — the shape that travels with the
- * workbook, in IndexedDB and in exported .xlsx files.
+ * workbook in exported .xlsx files (the file is the only persistence:
+ * the site starts empty and saves nothing to the browser).
  *
  * Excel stores a saved Solver model as hidden defined names (solver_opt,
  * solver_adj, solver_typ, solver_val, solver_num, solver_lhsN,
  * solver_relN, solver_rhsN, solver_neg, solver_eng); src/importer.ts
  * already reads them back (extractSolverParams). This module is the
  * write side: it turns the dialog's parameters into those names, and
- * validates parameters read back from storage (IndexedDB is a boundary —
- * a stored record may be stale or hand-edited, so nothing is trusted
+ * validates parameters read back from a file (a file is a boundary —
+ * its contents may be stale or hand-edited, so nothing is trusted
  * until it passes validateStoredSolverParams).
  *
  * The dialog's in-memory parameters (#solverLastParams) and the imported
@@ -140,9 +141,9 @@ export function solverParamsToDefinedNames(
     // Truncation, not rejection: these parameters come from the live
     // dialog, so the first 100 constraints are written and the rest
     // dropped — the file stays valid. The other two sides differ
-    // deliberately: the importer discards a whole model whose stored
+    // deliberately: the importer discards a whole model whose file
     // count is out of range (extractSolverParams), and the validator
-    // below rejects an over-long stored record outright, because stored
+    // below rejects an over-long file record outright, because file
     // data is untrusted and an over-long record is treated as corrupt
     // rather than silently shortened.
     const constraints = params.constraints.slice(0, CONFIG.SOLVER_MAX_CONSTRAINTS);
@@ -209,13 +210,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Validate parameters read back from storage (IndexedDB). Returns the
- * parameters, or null when the stored value is not usable at all — the
+ * Validate parameters read back from a file's saved-models payload.
+ * Returns the parameters, or null when the value is not usable at all — the
  * dialog then keeps its defaults instead of prefilling garbage. A
  * half-filled form (empty objective or changing) is still a legitimate
  * remembered state, so those are not required to parse; a constraint
- * that does not parse is dropped, and the count is capped, so a stored
- * record can never drive an unbounded loop or an oversized solve.
+ * that does not parse is dropped, and the count and every string length
+ * are capped, so a hostile file can never drive an unbounded loop, an
+ * oversized solve, or an unbounded payload decode.
  */
 export function validateStoredSolverParams(raw: unknown): SolverParams | null {
     if (!isRecord(raw)) {
@@ -224,14 +226,18 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
     const { objective, goal, targetValue, changing, nonNegative, method, constraints } = raw;
     if (
         typeof objective !== 'string' ||
+        objective.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH ||
         typeof changing !== 'string' ||
+        changing.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH ||
         typeof targetValue !== 'string' ||
+        targetValue.length > CONFIG.SOLVER_MAX_TARGET_TEXT_LENGTH ||
         typeof method !== 'string' ||
+        method.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH ||
         typeof nonNegative !== 'boolean' ||
         (goal !== 'max' && goal !== 'min' && goal !== 'value') ||
         !Array.isArray(constraints) ||
-        // Rejection, not truncation: a stored record over the limit is
-        // treated as corrupt (stored data is untrusted — it may be stale
+        // Rejection, not truncation: a file record over the limit is
+        // treated as corrupt (file data is untrusted — it may be stale
         // or hand-edited), while the writer truncates a live dialog's
         // constraints to the first 100 instead (solverParamsToDefinedNames).
         constraints.length > CONFIG.SOLVER_MAX_CONSTRAINTS
@@ -246,8 +252,11 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
         const { left, operator, right } = entry;
         if (
             typeof left !== 'string' ||
+            left.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH ||
             typeof operator !== 'string' ||
-            typeof right !== 'string'
+            operator.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH ||
+            typeof right !== 'string' ||
+            right.length > CONFIG.SOLVER_MAX_PARAM_TEXT_LENGTH
         ) {
             continue;
         }
@@ -265,7 +274,7 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
         nonNegative,
         method:
             // GRG is the dialog's default method (src/app.ts), so an
-            // unknown stored method falls back to it instead of rejecting
+            // unknown file method falls back to it instead of rejecting
             // the whole record — the parameters are still usable, just
             // with the default engine. The match is case-sensitive: only
             // the exact lowercase names are kept.
@@ -274,4 +283,24 @@ export function validateStoredSolverParams(raw: unknown): SolverParams | null {
                 : 'grg',
         constraints: kept,
     };
+}
+
+/**
+ * True when the parameters hold anything worth saving or prompting
+ * about: an objective, a changing range, a target, or a constraint.
+ * A dialog opened and closed untouched produces an all-blank form;
+ * that is not work, so it neither prompts on Reset/Open nor writes a
+ * payload into an exported file. Goal/method/non-negative alone do
+ * not count — they are defaults until a model exists around them.
+ */
+export function solverParamsHasContent(params: SolverParams | null): boolean {
+    if (params === null) {
+        return false;
+    }
+    return (
+        params.objective.trim() !== '' ||
+        params.changing.trim() !== '' ||
+        params.targetValue.trim() !== '' ||
+        params.constraints.length > 0
+    );
 }

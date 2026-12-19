@@ -10,7 +10,7 @@
  * the menu bar, with submenus where Google Sheets has them, and the
  * frequent ones are also one click away on the toolbar row (see
  * curateSimpleToolbar in src/app.ts). The existing header icons keep
- * their meaning (New = the old Reset, Open, Download, Solver).
+ * their meaning (New = the old Reset, Open, Save, Solver).
  *
  * Behaviour follows the Modern Web Guidance `app-menus` + `menu` guides:
  * - role="menubar" on the trigger container, triggers as direct children
@@ -275,7 +275,7 @@ export const MENU_BAR_MODEL: readonly MenuDefinition[] = [
             {
                 type: 'item',
                 id: 'file-download',
-                label: 'Download (.xlsx)',
+                label: 'Save (.xlsx)',
                 icon: 'download',
                 action: { kind: 'shell', action: 'download' },
             },
@@ -756,7 +756,7 @@ export function clampSubmenuPosition(
 
 /** What the menu bar calls when an item is chosen. */
 export type MenuBarHandlers = {
-    /** A shell action (New, Open, Download, Solver, conditional formatting, About). */
+    /** A shell action (New, Open, Save, Solver, conditional formatting, About). */
     onShellAction: (action: MenuShellAction) => void;
     /** A Univer command, executed by the App through ICommandService. */
     onCommand: (commandId: string, params?: Record<string, unknown>) => void;

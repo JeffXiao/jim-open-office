@@ -27,10 +27,10 @@
  * original values, that the dialog reopens prefilled with the
  * last-used parameters, that closing the dialog without solving keeps
  * the parameters (Esc and Close button paths, including a constraint
- * typed but not yet added), that the parameters survive a save and
- * reload (IndexedDB), that Export writes them as hidden solver_*
- * defined names and opening the exported file prefills the dialog
- * from them, that invalid input shows an error, and that opening a
+ * typed but not yet added), that Save writes them as hidden solver_*
+ * defined names and opening the saved file prefills the dialog
+ * from them, that a reload starts empty (nothing is kept in the
+ * browser — Jeff, Dec 19, 2026), that invalid input shows an error, and that opening a
  * file with a saved Solver model prefills the dialog from it. The
  * invalid-input check covers each startSolverSolve validation branch
  * in turn: empty objective, bad changing-cell ref, objective inside
@@ -50,7 +50,8 @@
  * Solver models: saving with an empty name shows an error, saving the
  * current parameters under a name lists it in the menu, picking it
  * loads its parameters back into every field, deleting it removes it
- * from the menu, and the list survives a reload — and that the Save
+ * from the menu, and the list travels in the saved file (a reload
+ * starts empty; opening the file brings it back) — and that the Save
  * button goes disabled after a save and re-enables on any change.
  */
 import fs from 'node:fs';
@@ -85,7 +86,7 @@ function check(name, ok, detail = '') {
 /**
  * Choose an item from the menu bar: click the top-level trigger, then
  * the item. (Open/Export/Reset/Solver used to be toolbar buttons; they
- * live in the menus now — File > New/Open/Download, Tools > Solver.)
+ * live in the menus now — File > New/Open/Save, Tools > Solver.)
  */
 async function clickMenuItem(page, menuId, itemId) {
     await page.locator(`#app-menu-bar > button[data-menu-id="${menuId}"]`).click();
@@ -135,7 +136,7 @@ const server = await serve();
 let browser = null;
 /** Synthetic .xlsx with a saved Solver model, written for the import check. */
 const fixturePath = path.join(DIR, 'solver-model-fixture.xlsx');
-/** The Export download, written for the persistence round-trip check. */
+/** The saved file, written for the persistence round-trip check. */
 const paramsExportPath = path.join(DIR, 'downloads', 'solver-params-workbook.xlsx');
 try {
     browser = await chromium.launch();
@@ -440,45 +441,11 @@ try {
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
 
-    // ---- The parameters survive a save and reload (Jeff's Nov 29 report). ----
-    // The dialog writes no cells, so the parameters are only persisted
-    // by the autosave the close schedules (800ms) — wait past it, then
-    // reload and reopen the dialog: everything must still be there.
-    // (Waiting on the status text alone would return at once: the last
-    // save before the dialog work already set it.)
-    await page.waitForTimeout(1200);
-    await page.waitForFunction(
-        () => document.querySelector('#status')?.textContent === 'Workbook saved.',
-        null,
-        { timeout: 10000 },
-    );
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
-    await page.waitForFunction(
-        () => document.querySelector('#status')?.textContent?.startsWith('Ready') === true,
-        null,
-        { timeout: 15000 },
-    );
-    // Let Univer finish grabbing focus for the sheet: a menu opened in
-    // that first beat closes again when focus lands in the grid (the
-    // menubar closes on outside focus, per the app-menus guide).
-    await page.waitForTimeout(1000);
-    await clickMenuItem(page, 'tools', 'tools-solver');
-    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
-    const constraintsAfterReload = (await page.locator('#solver-constraints').textContent()) ?? '';
-    check(
-        'Solver parameters survive a save and reload (objective, changing, constraint)',
-        (await page.locator('#solver-objective').inputValue()) === 'C1' &&
-            (await page.locator('#solver-changing').inputValue()) === 'A1' &&
-            (await page.locator('input[name="solver-goal"][value="max"]').isChecked()) === true &&
-            constraintsAfterReload.trim() === 'C1 >= 1A1 <= 0.9',
-        constraintsAfterReload.trim(),
-    );
-
-    // ---- Export writes the parameters as hidden solver_* defined names. ----
-    // Download the workbook, read its defined names back with SheetJS,
-    // and open the downloaded file: the dialog must prefill from it —
-    // the full export → re-import round-trip.
+    // ---- Save carries the parameters; a reload starts empty. ----
+    // Jeff, Dec 19, 2026: the file is the only persistence. Save the
+    // workbook, read its defined names back with SheetJS, reload (the
+    // dialog must come back empty — nothing is kept in the browser),
+    // then open the saved file: the dialog must prefill from it.
     const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
     await clickMenuItem(page, 'file', 'file-download');
     const download = await downloadPromise;
@@ -489,7 +456,7 @@ try {
         (exported.Workbook?.Names ?? []).map((entry) => [entry.Name, entry]),
     );
     check(
-        'export writes the Solver model as hidden solver_* defined names',
+        'Save writes the Solver model as hidden solver_* defined names',
         exportedNames.get('solver_opt')?.Ref === 'Sheet1!$C$1' &&
             exportedNames.get('solver_adj')?.Ref === 'Sheet1!$A$1' &&
             exportedNames.get('solver_typ')?.Ref === '1' &&
@@ -505,10 +472,30 @@ try {
             exportedNames.get('solver_opt')?.Hidden === true,
         JSON.stringify([...exportedNames.entries()].map(([name, entry]) => [name, entry.Ref])),
     );
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent?.startsWith('Ready') === true,
+        null,
+        { timeout: 15000 },
+    );
+    // Let Univer finish grabbing focus for the sheet: a menu opened in
+    // that first beat closes again when focus lands in the grid (the
+    // menubar closes on outside focus, per the app-menus guide).
+    await page.waitForTimeout(1000);
+    await clickMenuItem(page, 'tools', 'tools-solver');
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    check(
+        'reload starts empty: Solver dialog has no remembered parameters',
+        (await page.locator('#solver-objective').inputValue()) === '' &&
+            (await page.locator('#solver-changing').inputValue()) === '',
+        `objective=${await page.locator('#solver-objective').inputValue()}`,
+    );
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    // Open the saved file: blank sheet, so no confirm dialog.
     await clickMenuItem(page, 'file', 'file-open');
     await page.locator('#open-file-input').setInputFiles(paramsExportPath);
-    await page.locator('#open-dialog').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#open-dialog button[value="discard"]').click();
     await page.waitForFunction(
         () => document.querySelector('#status')?.textContent === 'Opened solver-params-workbook.xlsx.',
         null,
@@ -518,7 +505,7 @@ try {
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const constraintsAfterReimport = (await page.locator('#solver-constraints').textContent()) ?? '';
     check(
-        'exported file re-import prefills the dialog from its Solver model',
+        'saved file re-import prefills the dialog from its Solver model',
         (await page.locator('#solver-objective').inputValue()) === 'C1' &&
             (await page.locator('#solver-changing').inputValue()) === 'A1' &&
             (await page.locator('input[name="solver-goal"][value="max"]').isChecked()) === true &&
@@ -1388,10 +1375,14 @@ try {
         'Delete is disabled again after the deletion',
         await page.locator('#solver-delete-saved').isDisabled(),
     );
-    // Reload: the saved list persists (immediate save, not just autosave).
+    // The saved list travels in the file: Save, reload (empty menu),
+    // open the file (list back). Nothing persists in the browser.
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
-    await page.waitForTimeout(1000);
+    const modelsDownloadPromise = page.waitForEvent('download', { timeout: 15000 });
+    await clickMenuItem(page, 'file', 'file-download');
+    const modelsDownload = await modelsDownloadPromise;
+    await modelsDownload.saveAs(paramsExportPath);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
     await page.waitForFunction(
@@ -1399,13 +1390,31 @@ try {
         null,
         { timeout: 15000 },
     );
+    await page.waitForTimeout(1000);
     await clickMenuItem(page, 'tools', 'tools-solver');
     await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
     const optionsAfterReload = await page.locator('#solver-saved-select option').allTextContents();
     check(
-        'saved models persist across a reload ("Second" listed, "Sharpe" gone)',
-        optionsAfterReload.includes('Second') && !optionsAfterReload.includes('Sharpe'),
+        'reload starts empty: no saved models in the menu',
+        !optionsAfterReload.includes('Second') && !optionsAfterReload.includes('Sharpe'),
         optionsAfterReload.join(', '),
+    );
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await clickMenuItem(page, 'file', 'file-open');
+    await page.locator('#open-file-input').setInputFiles(paramsExportPath);
+    await page.waitForFunction(
+        () => document.querySelector('#status')?.textContent === 'Opened solver-params-workbook.xlsx.',
+        null,
+        { timeout: 15000 },
+    );
+    await clickMenuItem(page, 'tools', 'tools-solver');
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    const optionsAfterFileReopen = await page.locator('#solver-saved-select option').allTextContents();
+    check(
+        'saved models travel in the file ("Second" back, "Sharpe" gone)',
+        optionsAfterFileReopen.includes('Second') && !optionsAfterFileReopen.includes('Sharpe'),
+        optionsAfterFileReopen.join(', '),
     );
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });

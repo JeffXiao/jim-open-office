@@ -2,12 +2,15 @@
  * Unit tests for the .xlsx exporter (src/exporter.ts).
  * Only the pure conversion (snapshotToXlsxWorkbook) is tested here: it takes
  * a Univer snapshot and returns a SheetJS workbook, with no browser involved.
- * The download half (exportSnapshotToXlsx, XLSX.writeFile) is covered by the
- * Playwright harness, which clicks Export in a real browser.
+ * The save half (exportSnapshotToXlsx, XLSX.writeFile) is covered by the
+ * Playwright harness, which clicks File > Save (.xlsx) in a real browser.
  */
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { snapshotToXlsxWorkbook } from '../../src/exporter';
+import { extractSolverParams } from '../../src/importer';
+import { extractSolverFileState, type SavedSolver } from '../../src/solver/saved';
+import type { SolverParams } from '../../src/solver/params';
 import { buildBlankWorkbookSnapshot } from '../../src/blank-workbook';
 
 type Snapshot = Parameters<typeof snapshotToXlsxWorkbook>[0];
@@ -631,5 +634,92 @@ describe('snapshotToXlsxWorkbook', () => {
         expect(byName.get('solver_val')).toBe('0');
         expect(byName.get('solver_neg')).toBe('1');
         expect(byName.get('solver_eng')).toBe('2');
+    });
+});
+
+describe('saving everything: Solver state in the file (Dec 19, 2026)', () => {
+    const params: SolverParams = {
+        objective: 'B1',
+        goal: 'max',
+        targetValue: '',
+        changing: 'A1:A2',
+        nonNegative: true,
+        method: 'grg',
+        constraints: [{ left: 'A1:A2', operator: '<=', right: '1' }],
+    };
+    const models: SavedSolver[] = [
+        { name: 'First', params },
+        {
+            name: 'Second',
+            params: { ...params, objective: 'C1', goal: 'min', constraints: [] },
+        },
+    ];
+
+    /** Write + read through real SheetJS bytes, the way the file travels. */
+    function roundTrip(workbook: XLSX.WorkBook): XLSX.WorkBook {
+        const bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+        return XLSX.read(bytes, { type: 'array' });
+    }
+
+    it('saved models survive a real .xlsx write/read round-trip', () => {
+        const workbook = roundTrip(
+            snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), params, models),
+        );
+        expect(extractSolverFileState(workbook.Workbook?.Names)?.models).toEqual(models);
+        // The complete current model travels as Excel solver_* names,
+        // and is not duplicated into the payload.
+        expect(extractSolverParams(workbook)).toMatchObject({
+            objective: 'B1',
+            changing: 'A1:A2',
+        });
+        expect(extractSolverFileState(workbook.Workbook?.Names)?.current).toBeNull();
+    });
+
+    it('a half-filled current form travels in the payload, with no solver_* names', () => {
+        const half: SolverParams = { ...params, changing: '' };
+        const workbook = roundTrip(
+            snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), half, models),
+        );
+        expect(extractSolverParams(workbook)).toBeNull();
+        const state = extractSolverFileState(workbook.Workbook?.Names);
+        expect(state?.current).toEqual(half);
+        expect(state?.models).toEqual(models);
+    });
+
+    it('an untouched blank form writes no Solver names at all', () => {
+        const blank: SolverParams = {
+            objective: '',
+            goal: 'max',
+            targetValue: '',
+            changing: '',
+            nonNegative: true,
+            method: 'grg',
+            constraints: [],
+        };
+        const workbook = snapshotToXlsxWorkbook(buildBlankWorkbookSnapshot(), blank, []);
+        expect(workbook.Workbook?.Names).toBeUndefined();
+    });
+
+    it('scopes solver_* names to the active sheet passed by the app', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            buildBlankWorkbookSnapshot(),
+            params,
+            [],
+            'Data',
+        );
+        const byName = new Map(
+            (workbook.Workbook?.Names ?? []).map((entry) => [entry.Name, entry.Ref]),
+        );
+        expect(byName.get('solver_opt')).toBe('Data!$B$1');
+        expect(byName.get('solver_adj')).toBe('Data!$A$1:$A$2');
+    });
+
+    it('adds no visible sheet for the saved models', () => {
+        const workbook = snapshotToXlsxWorkbook(
+            buildBlankWorkbookSnapshot(),
+            params,
+            models,
+        );
+        expect(workbook.SheetNames).toEqual(['Sheet1']);
     });
 });

@@ -13,7 +13,7 @@
  * the text, the panel's + opens the rule editor (with the fill-color
  * picker Jeff's screenshot shows), a rule added through the debug
  * handle fills the matching cell, editing the rule flips the match,
- * the rule survives a reload (IndexedDB autosave), deleting it clears
+ * a reload starts empty (nothing is kept in the browser), deleting it clears
  * the fill, the CF row sits immediately after Reset in both popups, a
  * rule built through the panel carries bold/italic/underline/
  * strikethrough, a text rule built through the panel matches by its
@@ -458,8 +458,9 @@ try {
     const cfId = rulesAfterAdd[0]?.cfId;
     check('added rule got a generated id', typeof cfId === 'string' && cfId.length > 0, String(cfId));
 
-    // 4. The rule survives a reload (IndexedDB autosave, ~800ms after edits).
-    await page.waitForTimeout(1500);
+    // 4. A reload starts empty (Jeff, Dec 19, 2026): nothing is kept
+    // in the browser, so the rule and the values are gone. Re-add
+    // both for the edit/delete checks below.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__aiOffice !== undefined, null, { timeout: 15000 });
     await page.waitForFunction(
@@ -468,14 +469,27 @@ try {
         { timeout: 15000 },
     );
     const rulesAfterReload = await listRules();
-    check('rule survives reload', rulesAfterReload.length === 1, `rules: ${rulesAfterReload.length}`);
-    await waitForCellMatch('A1', 1);
-    const a1AfterReload = await cellMatched('A1');
     check(
-        'reloaded rule still fills A1',
-        a1AfterReload.length === 1 && a1AfterReload[0].result?.bg?.rgb === '#ff0000',
-        JSON.stringify(a1AfterReload),
+        'reload starts empty: no rules kept in the browser',
+        rulesAfterReload.length === 0,
+        `rules: ${rulesAfterReload.length}`,
     );
+    await page.evaluate(() => {
+        window.__aiOffice.setCell('A1', 10);
+        window.__aiOffice.setCell('A2', 3);
+        window.__aiOffice.addCfRule({
+            ranges: [{ startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 }],
+            rule: {
+                type: 'highlightCell',
+                subType: 'number',
+                operator: 'greaterThan',
+                value: 5,
+                style: { bg: { rgb: '#ff0000' } },
+            },
+        });
+    });
+    await waitForCellMatch('A1', 1);
+    check('re-added rule fills A1 again', (await cellMatched('A1')).length === 1);
 
     // 5. Editing the rule flips the match.
     const stored = (await listRules())[0];
