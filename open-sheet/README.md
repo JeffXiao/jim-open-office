@@ -129,6 +129,7 @@ Univer, not by our code.
 | `src/solver/engine.ts` | Pure optimizer (gradient L-BFGS + penalty, Nelder-Mead fallback): no Univer dependency. |
 | `src/solver/model.ts` | Sheet bridge: address parsing, trial writes, formula evaluation. |
 | `src/solver/fast-eval.ts` | Fast trial evaluation from a frozen snapshot over the objective's dependency closure, with sheet fallback. |
+| `src/solver/display.ts` | Throttle decision for cosmetic display write-back of the best point during a fast solve. |
 
 ## Test hook
 
@@ -344,7 +345,14 @@ stale cached values of those precedents, so the solver saw a
 constant objective and never changed the cells). Either way the
 final solution and the restored originals are written through the
 sheet, and progress reports the evaluation count as the solve runs,
-not just once per engine slice. Because the fast path reads a
+not just once per engine slice. During a fast solve the changing
+cells also move: the current best point is written back into them
+every 2.5 seconds for display only (Jeff, Dec 19, 2026 — the
+numbers used to change while running), throttled because each sheet
+write triggers a whole-workbook recalculation; the write is never
+read back, so it cannot affect the search, and Keep/Cancel still
+write the exact final solution or originals over it. A solve that
+finishes inside the first interval never display-writes at all. Because the fast path reads a
 snapshot frozen at Solve time, edits to precedent cells during a
 fast solve do not affect that run. Results show the objective before/after, iterations, and
 status; Keep Solution leaves the new values, Restore Original Values

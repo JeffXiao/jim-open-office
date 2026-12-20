@@ -64,6 +64,7 @@ import { SolverModel, computeViolations, parseCellAddress, parseConstraint, pars
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
 import { buildFastEvaluator, FastEvalUnsupported } from './solver/fast-eval';
 import type { FastEvaluator } from './solver/fast-eval';
+import { shouldWriteDisplay } from './solver/display';
 import { solverParamsHasContent, type SolverParams } from './solver/params';
 import { findSavedSolver, removeSavedSolver, upsertSavedSolver } from './solver/saved';
 import type { SavedSolver } from './solver/saved';
@@ -81,6 +82,21 @@ type SolverRun = {
     finished: boolean;
     restored: boolean;
     timer: number | undefined;
+    /**
+     * Display write-back (fast path only): whether cosmetic writes of
+     * the current best point into the changing cells are still
+     * wanted. Shared with the evaluate closure, which flips it off
+     * if the fast path is abandoned mid-run (the sheet-backed path
+     * writes every trial itself, so display writes would be
+     * redundant there) — and flipped off here if a display write
+     * ever throws, so a cosmetic failure cannot repeat every
+     * interval for the rest of the solve.
+     */
+    displayActive: { active: boolean };
+    /** When the last display write happened; run start counts, so a quick solve never display-writes. */
+    displayLastWriteAt: number;
+    /** The point last shown in the changing cells; starts as the initial point. */
+    displayLastWritten: number[];
 };
 
 /** Test/debug hook exposed on window (documented in the README). */
@@ -1443,6 +1459,11 @@ export class App {
         // took over a minute with a blank progress line (measured).
         // Updates are throttled so a fast solve does not repaint the
         // dialog thousands of times.
+        // Display write-back state (see SolverRun.displayActive): on
+        // only while the fast path is evaluating, because the
+        // sheet-backed path already writes every trial into the
+        // changing cells — the numbers move there without help.
+        const displayActive = { active: fastEvaluator !== null };
         let evaluationCount = 0;
         let lastProgressAt = 0;
         const evaluate = async (trial: number[]): Promise<SolverEvaluation> => {
@@ -1460,6 +1481,9 @@ export class App {
                     // rest of the run and evaluate this trial through
                     // the sheet instead.
                     fastEvaluator = null;
+                    // The sheet path writes trials itself from here
+                    // on; cosmetic display writes stop.
+                    displayActive.active = false;
                     result = await model.evaluate(objective, changing, trial, parsedConstraints);
                 }
             } else {
@@ -1525,6 +1549,9 @@ export class App {
             finished: false,
             restored: false,
             timer: undefined,
+            displayActive,
+            displayLastWriteAt: performance.now(),
+            displayLastWritten: [...initial],
         };
         this.#shell?.setSolverError(null);
         this.#shell?.setSolverSolving(true);
@@ -1560,10 +1587,62 @@ export class App {
         if (finished) {
             void this.finishSolverRun();
         } else {
+            this.maybeWriteSolverDisplay(run, state.bestX);
             run.timer = window.setTimeout(() => {
                 void this.runSolverSlice();
             }, 0);
         }
+    }
+
+    /**
+     * Cosmetic display write-back during a fast solve (Jeff, Dec 19,
+     * 2026: the changing-cell numbers used to move while running).
+     * Throttled by shouldWriteDisplay so the whole-workbook
+     * recalculation each write triggers stays rare next to thousands
+     * of fast evaluations per second.
+     *
+     * Safety: the write cannot corrupt the solve. The fast
+     * evaluator's snapshot was frozen and cross-checked before the
+     * run started, evaluation never reads the sheet, and the
+     * changing cells are validated non-formula cells — writing the
+     * best point into them changes only what the user sees (and the
+     * recalculated objective cell, which nothing reads until the
+     * finish path settles it). The write is not awaited: Univer
+     * recalculates asynchronously, and waiting for it would
+     * reintroduce exactly the cost the fast path avoids. End states
+     * stay exact because finishSolverRun writes the final solution
+     * (or the originals) and Cancel/Close/restore write the
+     * originals over whatever the display last showed; a cancel
+     * also clears #solverRun, so no slice — and therefore no display
+     * write — can land after it. A write that throws is cosmetic
+     * only: log it, turn display writes off for this run, and let
+     * the solve continue untouched.
+     */
+    private maybeWriteSolverDisplay(run: SolverRun, bestX: number[]): void {
+        if (!run.displayActive.active || run.model.isCancelled) {
+            return;
+        }
+        const now = performance.now();
+        if (
+            !shouldWriteDisplay({
+                now,
+                lastWriteAt: run.displayLastWriteAt,
+                lastWritten: run.displayLastWritten,
+                next: bestX,
+                intervalMs: CONFIG.SOLVER_DISPLAY_WRITE_INTERVAL_MS,
+            })
+        ) {
+            return;
+        }
+        try {
+            run.model.writeValues(run.changing, bestX);
+        } catch (error) {
+            console.error('Solver display write failed; continuing without it.', error);
+            run.displayActive.active = false;
+            return;
+        }
+        run.displayLastWriteAt = now;
+        run.displayLastWritten = [...bestX];
     }
 
     /** A run finished: apply the solution (when there is one) and show results. */

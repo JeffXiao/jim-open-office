@@ -54,6 +54,10 @@
  * from the menu, and the list travels in the saved file (a reload
  * starts empty; opening the file brings it back) — and that the Save
  * button goes disabled after a save and re-enables on any change.
+ * Finally, display write-back (Jeff, Dec 19, 2026): during a fast
+ * solve long enough to pass the display interval, the changing cells
+ * visibly move to the current best point, and Cancel afterwards
+ * still restores the originals exactly with the dialog open.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -1460,6 +1464,87 @@ try {
         'saved models travel in the file ("Second" back, "Sharpe" gone)',
         optionsAfterFileReopen.includes('Second') && !optionsAfterFileReopen.includes('Sharpe'),
         optionsAfterFileReopen.join(', '),
+    );
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+
+    // ---- Display write-back during a fast solve (Jeff, Dec 19, 2026). ----
+    // The fast evaluator never writes trials to the sheet, so the
+    // changing cells used to sit frozen at their originals for the
+    // whole run. Now the current best point is written back
+    // throttled (every SOLVER_DISPLAY_WRITE_INTERVAL_MS) for display
+    // only. To observe it, the objective's closure is made heavy —
+    // 2,300 precedent cells each recomputing SUMPRODUCT(A1:A19) — so
+    // even the fast path runs past the first display interval; on a
+    // light problem the solve finishes before any display write is
+    // due and Keep is the only write. Cancel must still restore the
+    // originals exactly, over whatever the display last showed.
+    await page.evaluate(() => {
+        const api = window.__aiOffice;
+        for (let row = 1; row <= 19; row++) api.setCell(`A${row}`, 0.05);
+        for (let row = 1; row <= 100; row++) {
+            for (let col = 4; col <= 26; col++) {
+                api.setCell(
+                    `${String.fromCharCode(64 + col)}${row}`,
+                    '=SUMPRODUCT($A$1:$A$19,$A$1:$A$19)',
+                );
+            }
+        }
+        api.setCell('B1', '=(0.08*SUM(A1:A19)-0.02)/(0.2*SQRT(SUM(D1:Z100)/2300))');
+        api.setCell('C1', '=SUM(A1:A19)');
+    });
+    await page.waitForTimeout(1500);
+    await clickMenuItem(page, 'tools', 'tools-solver');
+    await solverDialog.waitFor({ state: 'visible', timeout: 5000 });
+    await fillSolverForm({ objective: 'B1', goal: 'max', changing: 'A1:A19' });
+    // Clear whatever constraints the reopened form carried, then add
+    // problem 2's three.
+    for (let guard = 0; guard < 10; guard++) {
+        if ((await page.locator('#solver-constraints li').count()) === 0) {
+            break;
+        }
+        await page.locator('#solver-constraints li').first().click();
+        await page.locator('#solver-delete-constraint').click();
+        await page.waitForTimeout(200);
+    }
+    await addConstraint('A1:A19', '>=', '0');
+    await addConstraint('C1', '<=', '1');
+    await addConstraint('A1:A19', '<=', '0.2');
+    await page.locator('#solver-solve').click();
+    await page.locator('#solver-cancel-run').waitFor({ state: 'visible', timeout: 10000 });
+    // The changing cells move while the solve is still running: A1
+    // leaves its 0.05 start for the best point found so far.
+    await page.waitForFunction(
+        () => {
+            const value = window.__aiOffice.inspectCell('A1')?.rawValue;
+            const cancel = document.querySelector('#solver-cancel-run');
+            return (
+                typeof value === 'number' &&
+                Math.abs(value - 0.05) > 1e-9 &&
+                cancel !== null &&
+                !cancel.classList.contains('hidden')
+            );
+        },
+        null,
+        { timeout: 30000 },
+    );
+    check(
+        'changing cells update during a fast solve (display write-back)',
+        Math.abs(((await inspect('A1'))?.rawValue ?? 0.05) - 0.05) > 1e-9,
+        `A1 = ${(await inspect('A1'))?.rawValue}`,
+    );
+    await page.locator('#solver-cancel-run').click();
+    await page.waitForTimeout(500);
+    let displayRestored = true;
+    for (let row = 1; row <= 19; row++) {
+        if ((await inspect(`A${row}`))?.rawValue !== 0.05) {
+            displayRestored = false;
+            break;
+        }
+    }
+    check(
+        'Cancel after display writes restores all 19 originals (0.05), dialog open',
+        displayRestored && (await solverDialog.isVisible()),
     );
     await page.locator('#solver-close').click();
     await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });

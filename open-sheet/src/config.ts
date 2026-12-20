@@ -230,6 +230,23 @@ export const CONFIG = Object.freeze({
      */
     SOLVER_PROGRESS_MIN_INTERVAL_MS: 100,
     /**
+     * Display write-back during a fast solve (Jeff, Dec 19, 2026: the
+     * changing-cell numbers used to move while running): minimum
+     * milliseconds between cosmetic writes of the current best point
+     * into the changing cells. Each write triggers a whole-workbook
+     * recalculation (measured ~1.2–2.8s on Jeff's three-sheet
+     * portfolio file; a display write blocks the engine ~1.4s there),
+     * so the interval is what keeps the display from eating the fast
+     * path's speedup. Measured headless on that file, Half Year
+     * Sharpe (64,904 evaluations): no display writes ~8s of engine
+     * time at ~7,900 evaluations/sec; 1.5s interval 16.1s total;
+     * 2.5s interval 14.6s with the cells visibly moving every few
+     * seconds; 4s interval 13.2s. 2.5s is the compromise Jeff asked
+     * for — movement he can see, still far faster than the
+     * sheet-backed path. Pinned by tests.
+     */
+    SOLVER_DISPLAY_WRITE_INTERVAL_MS: 2500,
+    /**
      * Transfer polish: the evaluation budget for the whole polish phase,
      * and how many variable pairs are refined per polish step. Both cap
      * the polish work so it ends promptly once the optimum is found.
