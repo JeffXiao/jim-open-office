@@ -161,6 +161,26 @@ export const CONFIG = Object.freeze({
      */
     SOLVER_SETTLE_ATTEMPTS: 10,
     /**
+     * Fast trial evaluation (src/solver/fast-eval.ts): bounds on the
+     * objective's dependency closure. The closure walk and every
+     * evaluation must stay cheap and bounded even for a hostile
+     * workbook, so a closure past these limits falls back to the
+     * sheet-backed evaluation instead of being evaluated in
+     * JavaScript. The limits are far above a real portfolio model
+     * (Jeff's closure is a few thousand cells) and far below anything
+     * that could stall a solve.
+     */
+    SOLVER_FAST_MAX_CLOSURE_CELLS: 20000,
+    SOLVER_FAST_MAX_RANGE_CELLS: 100000,
+    SOLVER_FAST_MAX_PRECEDENT_VISITS: 500000,
+    /**
+     * Progress line during a solve: minimum milliseconds between
+     * evaluation-count updates, so a fast solve does not spend its
+     * time repainting the dialog while a slow (sheet-backed) solve
+     * still reports every evaluation.
+     */
+    SOLVER_PROGRESS_MIN_INTERVAL_MS: 100,
+    /**
      * Transfer polish: the evaluation budget for the whole polish phase,
      * and how many variable pairs are refined per polish step. Both cap
      * the polish work so it ends promptly once the optimum is found.

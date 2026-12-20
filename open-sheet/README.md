@@ -128,6 +128,7 @@ Univer, not by our code.
 | `css/style.css` | Shell stylesheet (cascade layers, design tokens). |
 | `src/solver/engine.ts` | Pure optimizer (gradient L-BFGS + penalty, Nelder-Mead fallback): no Univer dependency. |
 | `src/solver/model.ts` | Sheet bridge: address parsing, trial writes, formula evaluation. |
+| `src/solver/fast-eval.ts` | Fast trial evaluation from a frozen snapshot over the objective's dependency closure, with sheet fallback. |
 
 ## Test hook
 
@@ -275,7 +276,9 @@ is running, and on the results view, so the solved values can be looked
 at in the sheet before choosing Keep Solution or Restore Original Values.
 Esc or the Close button dismisses it; dismissing after a solve keeps the
 solution (the same as Keep Solution), while dismissing mid-solve cancels
-the run and restores the original values. The dialog remembers its
+the run and restores the original values. The Cancel button shown during
+a solve only stops the run and restores the original values — the dialog
+stays open with its parameters until Close (or Esc) dismisses it. The dialog remembers its
 parameters when it closes — even without solving. Saving the file
 (File > Save (.xlsx)) saves everything: a complete model travels as
 Excel's own hidden `solver_*` defined names scoped to the tab active
@@ -308,13 +311,34 @@ over its cap). A constraint whose left side is a formula the projection
 cannot read (for example a volatility cell) still relies on the penalty,
 but the line search caps each trial to a 0.15 change per variable and
 never accepts a step that makes feasibility worse, so such a constraint
-stays near its limit mid-solve; the final answer respects it. The sheet bridge writes each trial vector with
-one `setValues` call and waits for the sheet recalculation to settle
-before reading the objective and constraint sides — the only read that
-is correct when the objective is a formula built on other formulas
-(a direct batch evaluation reads the stale cached values of those
-precedents, so the solver saw a constant objective and never changed
-the cells). Results show the objective before/after, iterations, and
+stays near its limit mid-solve; the final answer respects it. Trial evaluation has two paths. When the objective's dependency
+closure uses only supported formula constructs (arithmetic,
+comparisons, references including cross-sheet, and aggregate/matrix
+functions such as `SUM`, `SUMPRODUCT`, `MMULT`, `TRANSPOSE`,
+`AVERAGE`, `STDEV`), trials are evaluated from a frozen snapshot of
+the workbook in JavaScript (`src/solver/fast-eval.ts`), following
+only the cells the objective and constraints actually depend on.
+That matters on a heavy workbook: Univer rescans every formula in
+the workbook on each recalculation, so a sheet-backed evaluation on
+a three-sheet portfolio file (10,165 formulas) measured ~2.8s even
+though the objective depends on a few dozen cells, while the fast
+path evaluates thousands of trials per second. The fast evaluator is
+cross-checked against the sheet's settled values at the starting
+point before it is trusted, and anything outside the supported set
+(defined names, volatile functions such as `RAND`/`OFFSET`/
+`INDIRECT`, lookup/text functions, whole-row/column references)
+falls back to the sheet-backed path: the sheet bridge writes each
+trial vector with one `setValues` call and waits for the sheet
+recalculation to settle before reading the objective and constraint
+sides — the only read that is correct when the objective is a
+formula built on other formulas (a direct batch evaluation reads the
+stale cached values of those precedents, so the solver saw a
+constant objective and never changed the cells). Either way the
+final solution and the restored originals are written through the
+sheet, and progress reports the evaluation count as the solve runs,
+not just once per engine slice. Because the fast path reads a
+snapshot frozen at Solve time, edits to precedent cells during a
+fast solve do not affect that run. Results show the objective before/after, iterations, and
 status; Keep Solution leaves the new values, Restore Original Values
 puts the pre-solve values back. When the objective barely improved,
 the results also note that the starting values were already
@@ -325,10 +349,10 @@ limits: one contiguous changing range, GRG-style only, no integer
 constraints, and a 19-variable problem now solves in seconds — 3
 iterations / 120 evaluations on the harness problems (the simplex
 needed ~10,000 iterations / ~18,600 evaluations, about six minutes).
-Each evaluation still waits for the sheet recalculation, ~10ms on a
-small workbook and ~30–50ms on a workbook with a long formula chain,
-so a 19-variable solve on a heavy workbook is on the order of ten
-seconds.
+On the sheet-backed fallback each evaluation still waits for the
+sheet recalculation, ~10ms on a small workbook and far more when the
+workbook carries thousands of unrelated formulas; the fast path
+above exists precisely for those workbooks.
 
 ### Saved Solver models
 

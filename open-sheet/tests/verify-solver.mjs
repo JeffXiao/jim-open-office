@@ -24,7 +24,8 @@
  * once a solve finishes — there is no results popup) leaves the
  * solution in the cells, that Restore reverts to the originals, that
  * Esc after a solve keeps the solution, that Cancel restores the
- * original values, that the dialog reopens prefilled with the
+ * original values and leaves the dialog open until Close dismisses
+ * it (Jeff, Dec 19, 2026), that the dialog reopens prefilled with the
  * last-used parameters, that closing the dialog without solving keeps
  * the parameters (Esc and Close button paths, including a constraint
  * typed but not yet added), that Save writes them as hidden solver_*
@@ -573,11 +574,48 @@ try {
         constraints2.trim(),
     );
 
-    // ---- Cancel mid-solve restores the original values. ----
+    // ---- Cancel mid-solve restores the originals, dialog stays open. ----
+    // Cancel stops the run only (Jeff, Dec 19, 2026): the dialog must
+    // stay open with the parameters intact until Close (or Esc /
+    // backdrop) dismisses it, so the problem can be adjusted and
+    // re-solved without reopening. The objective gains a volatile
+    // RAND()*0 term for this section only: that puts evaluation on
+    // the sheet-backed fallback (the fast evaluator rejects volatile
+    // functions), so the solve runs long enough to cancel — the fast
+    // path finishes this problem before a Cancel click can land.
+    await setCell('B1', '=(0.08*SUM(A1:A19)-0.02)/(0.2*SQRT(SUMPRODUCT(A1:A19,A1:A19)))+RAND()*0');
+    await page.waitForTimeout(1000);
     await page.locator('#solver-solve').click();
     await page.locator('#solver-cancel-run').waitFor({ state: 'visible', timeout: 5000 });
+    // Progress reports per evaluation, not per engine slice (Jeff,
+    // Dec 19, 2026): on a heavy workbook the first slice alone took
+    // over a minute with a blank progress line.
+    await page.waitForFunction(
+        () => document.querySelector('#solver-progress')?.textContent?.includes('evaluations'),
+        null,
+        { timeout: 5000 },
+    );
+    check(
+        'progress line reports evaluations while the solve runs',
+        ((await page.locator('#solver-progress').textContent()) ?? '').includes('evaluations'),
+    );
     await page.locator('#solver-cancel-run').click();
-    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    await page.waitForTimeout(500);
+    check(
+        'Cancel mid-solve leaves the dialog open',
+        await solverDialog.isVisible(),
+    );
+    const progressAfterCancel = (await page.locator('#solver-progress').textContent()) ?? '';
+    check(
+        'dialog progress line reports the cancelled solve',
+        progressAfterCancel.includes('cancelled') && progressAfterCancel.includes('original values restored'),
+        progressAfterCancel,
+    );
+    check(
+        'after Cancel, Solve is enabled again and Cancel is hidden',
+        (await page.locator('#solver-solve').isDisabled()) === false &&
+            (await page.locator('#solver-cancel-run').isHidden()),
+    );
     let restored = true;
     for (let row = 1; row <= 19; row++) {
         if ((await inspect(`A${row}`))?.rawValue !== 0.05) {
@@ -588,6 +626,13 @@ try {
     check('Cancel restores all 19 original values (0.05)', restored);
     const statusAfterCancel = (await page.locator('#status').textContent()) ?? '';
     check('status reports the cancelled solve', statusAfterCancel.includes('cancelled'), statusAfterCancel);
+    // Only Close dismisses the dialog after a cancel.
+    await page.locator('#solver-close').click();
+    await solverDialog.waitFor({ state: 'hidden', timeout: 5000 });
+    check('Close dismisses the dialog after Cancel', await solverDialog.isHidden());
+    // Restore the deterministic objective for the sections below.
+    await setCell('B1', '=(0.08*SUM(A1:A19)-0.02)/(0.2*SQRT(SUMPRODUCT(A1:A19,A1:A19)))');
+    await page.waitForTimeout(1000);
 
     // ---- Closing during setup abandons the run (no invisible solve). ----
     // Solve's setup awaits the first recalculation and the engine's

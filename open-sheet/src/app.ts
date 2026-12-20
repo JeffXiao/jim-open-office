@@ -60,8 +60,10 @@ import type { Solver, SolverEvaluation } from './solver/engine';
 import { formatSolverNumber } from './solver/format';
 import { isEssentiallyOptimal } from './solver/results';
 import type { SolverGoal } from './solver/results';
-import { SolverModel, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
+import { SolverModel, computeViolations, parseCellAddress, parseConstraint, parseRange, rangeSize } from './solver/model';
 import type { CellRef, OriginalCell, RangeRef, SolverConstraint } from './solver/model';
+import { buildFastEvaluator, FastEvalUnsupported } from './solver/fast-eval';
+import type { FastEvaluator } from './solver/fast-eval';
 import { solverParamsHasContent, type SolverParams } from './solver/params';
 import { findSavedSolver, removeSavedSolver, upsertSavedSolver } from './solver/saved';
 import type { SavedSolver } from './solver/saved';
@@ -833,7 +835,10 @@ export class App {
         // workbook mid-solve; the run writes to the sheet being disposed,
         // so cancel it first (restoring the originals) and close the
         // dialog — its parameters belonged to the old workbook. A
-        // finished run just needs its state cleared.
+        // finished run just needs its state cleared. Cancelling never
+        // closes the dialog itself (Cancel stops the run only — Jeff,
+        // Dec 19, 2026), so the explicit close below is what dismisses
+        // it here.
         if (this.#solverRun !== null) {
             if (!this.#solverRun.finished) {
                 this.handleSolverCancelRun();
@@ -1175,6 +1180,78 @@ export class App {
         this.#shell?.refreshSavedSolvers(this.#savedSolvers, null);
     }
 
+    /**
+     * Build the fast trial evaluator for a solve, or null to use the
+     * sheet-backed evaluation. Null when the workbook snapshot is
+     * unavailable, when the dependency closure uses an unsupported
+     * construct, or when the fast evaluation at the starting point
+     * disagrees with the sheet's settled objective/constraint values
+     * — the cross-check is what makes trusting a second formula
+     * evaluator safe: a semantic difference shows up at the start,
+     * before any trial depends on it.
+     */
+    #buildFastEvaluator(
+        activeSheetName: string,
+        objective: CellRef,
+        changing: RangeRef,
+        constraints: SolverConstraint[],
+        initial: number[],
+        objectiveBefore: number,
+        model: SolverModel,
+    ): FastEvaluator | null {
+        if (this.#workbook === null) {
+            return null;
+        }
+        let evaluator: FastEvaluator | null;
+        try {
+            const snapshot = this.#workbook.save();
+            evaluator = buildFastEvaluator(
+                Object.values(snapshot.sheets)
+                    .filter((sheet) => sheet !== undefined && sheet !== null)
+                    .map((sheet) => ({
+                        name: sheet.name ?? '',
+                        cellData: sheet.cellData ?? {},
+                    })),
+                activeSheetName,
+                objective,
+                changing,
+                constraints,
+            );
+        } catch {
+            // A snapshot that cannot be taken or read is not a solve
+            // failure: the sheet path needs no snapshot.
+            return null;
+        }
+        if (evaluator === null) {
+            return null;
+        }
+        let check;
+        try {
+            check = evaluator.evaluate(initial);
+        } catch {
+            return null;
+        }
+        const agrees = (fast: number | null, sheetValue: number | null): boolean => {
+            if (fast === null || sheetValue === null) {
+                return fast === sheetValue;
+            }
+            return Math.abs(fast - sheetValue) <= 1e-9 * Math.max(1, Math.abs(sheetValue));
+        };
+        if (!agrees(check.objective, objectiveBefore)) {
+            return null;
+        }
+        // Constraint sides too: a fast objective with wrong constraint
+        // values would search the wrong feasible set.
+        const sheetViolations = computeViolations(constraints, (ref) => model.readCell(ref));
+        if (
+            check.violations.length !== sheetViolations.length ||
+            check.violations.some((violation, index) => !agrees(violation, sheetViolations[index] ?? null))
+        ) {
+            return null;
+        }
+        return evaluator;
+    }
+
     /** The progress line for a Solver run's current engine state. */
     private solverProgressMessage(state: ReturnType<Solver['getState']>): string {
         return `Iteration ${state.iterations} — ${state.evaluations} evaluations — objective ${formatSolverNumber(state.bestObjective)}`;
@@ -1340,8 +1417,71 @@ export class App {
             constraints: constraints.map((constraint) => ({ ...constraint })),
         };
         const targetValue = target;
+        // Fast trial evaluation (Jeff, Dec 19, 2026): when the
+        // objective's dependency closure uses only supported formula
+        // constructs, trials are evaluated from a frozen snapshot in
+        // JavaScript instead of writing each trial into the sheet and
+        // waiting for a whole-workbook recalculation — measured ~2.8s
+        // per evaluation on Jeff's three-sheet portfolio file, where
+        // the objective depends on a few dozen cells. The sheet stays
+        // the source of truth: the fast evaluator is cross-checked
+        // against the sheet's settled values at the starting point
+        // before it is trusted, anything unsupported falls back to
+        // the sheet-backed evaluation, and the final solution (or the
+        // restored originals) is still written through the sheet.
+        let fastEvaluator = this.#buildFastEvaluator(
+            sheet.getSheetName(),
+            objective,
+            changing,
+            parsedConstraints,
+            initial,
+            objectiveBefore,
+            model,
+        );
+        // Progress per evaluation, not per engine slice: one slice is
+        // ten steps, and on a heavy workbook the first slice alone
+        // took over a minute with a blank progress line (measured).
+        // Updates are throttled so a fast solve does not repaint the
+        // dialog thousands of times.
+        let evaluationCount = 0;
+        let lastProgressAt = 0;
         const evaluate = async (trial: number[]): Promise<SolverEvaluation> => {
-            const result = await model.evaluate(objective, changing, trial, parsedConstraints);
+            let result;
+            if (fastEvaluator !== null) {
+                try {
+                    result = fastEvaluator.evaluate(trial);
+                } catch (error) {
+                    if (!(error instanceof FastEvalUnsupported) && !(error instanceof RangeError)) {
+                        throw error;
+                    }
+                    // A construct only met at run time (matrix in
+                    // scalar context, a cycle, a dependency chain too
+                    // deep to recurse): abandon the fast path for the
+                    // rest of the run and evaluate this trial through
+                    // the sheet instead.
+                    fastEvaluator = null;
+                    result = await model.evaluate(objective, changing, trial, parsedConstraints);
+                }
+            } else {
+                result = await model.evaluate(objective, changing, trial, parsedConstraints);
+            }
+            evaluationCount++;
+            const now = performance.now();
+            // A cancel during the await above already put the
+            // cancelled message in the progress line; a late result
+            // must not overwrite it.
+            if (
+                !model.isCancelled &&
+                now - lastProgressAt >= CONFIG.SOLVER_PROGRESS_MIN_INTERVAL_MS
+            ) {
+                lastProgressAt = now;
+                this.#shell?.setSolverProgress(
+                    `Solving… ${evaluationCount} evaluations` +
+                        (result.objective === null
+                            ? ''
+                            : ` — objective ${formatSolverNumber(result.objective)}`),
+                );
+            }
             if (values.goal === 'value' && targetValue !== null) {
                 // Value Of: minimize the distance to the target.
                 return {
@@ -1526,15 +1666,29 @@ export class App {
         }
     }
 
-    /** Cancel a running solve, restore the originals, and close the dialog. */
+    /**
+     * Cancel a running solve and restore the originals. The dialog
+     * STAYS OPEN (Jeff, Dec 19, 2026): Cancel stops the run, it does
+     * not dismiss the dialog — only Close, Esc, or the backdrop does
+     * that, so the parameters are still there to adjust and re-solve.
+     * Dialog ownership therefore lives with the callers that mean to
+     * close: handleSolverDialogClosed runs after the dialog already
+     * closed, and replaceWorkbook closes it explicitly right after
+     * cancelling. This method never closes it itself.
+     */
     private handleSolverCancelRun(): void {
         // Cancelled while the setup was still running: there is no run
-        // to restore yet — abandon the setup and close the dialog now.
+        // to restore yet — abandon the setup now, dialog stays open.
         if (this.#solverStarting) {
             this.abandonSolverSetup();
             this.#shell?.setSolverSolving(false);
-            this.#shell?.setSolverProgress(null);
-            this.#shell?.closeSolverDialog();
+            // The outcome goes in the dialog's progress line as well as
+            // the status bar: the dialog is still open in front of the
+            // user, so the feedback belongs where they are looking.
+            // (When this runs from the dialog-closed or replaceWorkbook
+            // path the line is hidden with the dialog and cleared on
+            // the next open, so setting it is harmless there.)
+            this.#shell?.setSolverProgress(CONFIG.STATUS_SOLVER_CANCELLED);
             this.setStatus(CONFIG.STATUS_SOLVER_CANCELLED);
             return;
         }
@@ -1553,8 +1707,9 @@ export class App {
             run.restored = true;
         }
         this.#shell?.setSolverSolving(false);
-        this.#shell?.setSolverProgress(null);
-        this.#shell?.closeSolverDialog();
+        // Dialog stays open (see the method comment): report the
+        // outcome in its progress line, not just the status bar.
+        this.#shell?.setSolverProgress(CONFIG.STATUS_SOLVER_CANCELLED);
         this.setStatus(CONFIG.STATUS_SOLVER_CANCELLED);
     }
 

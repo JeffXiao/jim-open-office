@@ -412,6 +412,44 @@ export type ModelEvaluation = {
     violations: number[];
 };
 
+/**
+ * Constraint violations from a cell reader, shared by the
+ * sheet-backed model and the fast evaluator (src/solver/fast-eval.ts)
+ * so both paths judge feasibility identically. A range left side is
+ * checked cell-wise, like Excel ($BM$31:$BM$49 >= 0 means every cell
+ * >= 0). A side with no number (an empty or text cell, or a formula
+ * that did not compute) cannot be judged satisfied: it charges the
+ * maximum violation, per cell rather than per constraint, so a wide
+ * range with one missing cell is not under-penalized next to a
+ * single-cell constraint — and so a missing value can never look
+ * feasible.
+ */
+export function computeViolations(
+    constraints: SolverConstraint[],
+    readNumber: (ref: CellRef) => number | null,
+): number[] {
+    const violations: number[] = [];
+    for (const constraint of constraints) {
+        const rightValue =
+            constraint.right.kind === 'number'
+                ? constraint.right.value
+                : readNumber(constraint.right.ref);
+        for (const leftRef of rangeCells(constraint.left)) {
+            const leftValue = readNumber(leftRef);
+            if (leftValue === null || rightValue === null) {
+                violations.push(CONFIG.SOLVER_MAX_VIOLATION);
+            } else if (constraint.operator === '>=') {
+                violations.push(Math.max(0, rightValue - leftValue));
+            } else if (constraint.operator === '<=') {
+                violations.push(Math.max(0, leftValue - rightValue));
+            } else {
+                violations.push(Math.abs(leftValue - rightValue));
+            }
+        }
+    }
+    return violations;
+}
+
 export class SolverModel {
     #sheet: FWorksheet;
     /**
@@ -431,6 +469,11 @@ export class SolverModel {
     /** Stop any further trial writes (the run was cancelled). */
     cancel(): void {
         this.#cancelled = true;
+    }
+
+    /** True once cancel() ran — late evaluation results must not repaint progress. */
+    get isCancelled(): boolean {
+        return this.#cancelled;
     }
 
     /**
@@ -622,50 +665,9 @@ export class SolverModel {
         // from this value, which is what proves the recalculation ran.
         const objectiveBeforeWrite = this.readCell(objective);
         this.writeValues(changing, trial);
-        const needed: CellRef[] = [objective];
-        for (const constraint of constraints) {
-            needed.push(...rangeCells(constraint.left));
-            if (constraint.right.kind === 'cell') {
-                needed.push(constraint.right.ref);
-            }
-        }
         await this.settle(objective, objectiveBeforeWrite);
-        const values = new Map<string, number | null>();
-        const keyOf = (ref: CellRef): string => `${ref.row},${ref.col}`;
-        for (const ref of needed) {
-            values.set(keyOf(ref), this.readCell(ref));
-        }
-        const objectiveValue = values.get(keyOf(objective)) ?? null;
-        const violations: number[] = [];
-        for (const constraint of constraints) {
-            const rightValue =
-                constraint.right.kind === 'number'
-                    ? constraint.right.value
-                    : (values.get(keyOf(constraint.right.ref)) ?? null);
-            const leftValues = rangeCells(constraint.left).map(
-                (ref) => values.get(keyOf(ref)) ?? null,
-            );
-            for (const leftValue of leftValues) {
-                // A side with no number (an empty or text cell, or a
-                // formula that did not compute) cannot be judged
-                // satisfied: charge the maximum violation, per cell
-                // rather than per constraint, so a wide range with one
-                // missing cell is not under-penalized next to a
-                // single-cell constraint — and so a missing value can
-                // never look feasible.
-                if (leftValue === null || rightValue === null) {
-                    violations.push(CONFIG.SOLVER_MAX_VIOLATION);
-                    continue;
-                }
-                if (constraint.operator === '>=') {
-                    violations.push(Math.max(0, rightValue - leftValue));
-                } else if (constraint.operator === '<=') {
-                    violations.push(Math.max(0, leftValue - rightValue));
-                } else {
-                    violations.push(Math.abs(leftValue - rightValue));
-                }
-            }
-        }
+        const objectiveValue = this.readCell(objective);
+        const violations = computeViolations(constraints, (ref) => this.readCell(ref));
         return { objective: objectiveValue, violations };
     }
 }
