@@ -311,7 +311,15 @@ over its cap). A constraint whose left side is a formula the projection
 cannot read (for example a volatility cell) still relies on the penalty,
 but the line search caps each trial to a 0.15 change per variable and
 never accepts a step that makes feasibility worse, so such a constraint
-stays near its limit mid-solve; the final answer respects it. Trial evaluation has two paths. When the objective's dependency
+stays near its limit mid-solve; the final answer respects it. Starting
+from an infeasible point (for example weights whose volatility already
+exceeds its cap) is handled by the penalty schedule: each penalty
+round's inner search is capped (200 iterations while no feasible point
+exists, 400 per round for the gradient method), so the penalty weight
+keeps growing 10x per round until it pulls the search into the
+feasible set, instead of the search grinding along the infeasible
+ridge at a weak penalty for the whole iteration budget and wrongly
+reporting "Infeasible". Trial evaluation has two paths. When the objective's dependency
 closure uses only supported formula constructs (arithmetic,
 comparisons, references including cross-sheet, and aggregate/matrix
 functions such as `SUM`, `SUMPRODUCT`, `MMULT`, `TRANSPOSE`,

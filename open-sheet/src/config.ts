@@ -141,6 +141,55 @@ export const CONFIG = Object.freeze({
     SOLVER_PENALTY_GROWTH: 10,
     SOLVER_MAX_OUTER_ROUNDS: 8,
     /**
+     * Inner-iteration cap per penalty round while no feasible point
+     * has been found yet. The penalty method only needs each inner
+     * search solved approximately — the outer rounds (rho growing
+     * 10x) are what pull the search into the feasible set. Without
+     * a cap, an infeasible start can burn the whole iteration
+     * budget in round 0: with rho = 1 and a small violation (say
+     * volatility 22.4% against a 20% cap, violation 0.024), the
+     * squared-penalty gradient is ~2*rho*violation = 0.05x the
+     * constraint gradient — negligible next to the objective
+     * gradient — so the search improves the objective along the
+     * infeasible ridge, the violation shrinks only asymptotically
+     * (measured on Jeff's 2 Year Sharpe model Dec 19, 2026:
+     * 10,000 iterations / 579,938 evaluations ending at violation
+     * 0.00048, never feasible, reported "Infeasible"), and the
+     * residual/stall tests that advance the outer round never
+     * fire because every step still improves a little. Capping
+     * the infeasible inner search forces rho to grow; at rho =
+     * 100-1000 the penalty gradient dominates and the search
+     * crosses into feasibility. The cap applies only until the
+     * first feasible point exists, so feasible-start solves (the
+     * common case) run their inner search to convergence exactly
+     * as before. 200 iterations is far more than an approximate
+     * inner solve needs (L-BFGS converges in tens of iterations
+     * on these problems) and bounds the infeasible phase to
+     * 8 rounds * 200 = 1,600 iterations worst case.
+     */
+    SOLVER_INFEASIBLE_INNER_ITERATION_LIMIT: 200,
+    /**
+     * Inner-iteration cap per penalty round for the gradient
+     * method, feasible or not. Same reasoning as the infeasible
+     * cap above, one level up: the penalty method needs only
+     * approximate inner solves, and an uncapped gradient search
+     * on a plateau keeps accepting microscopic steps — the
+     * residual never reaches its threshold and the stagnation
+     * stop (5,000 iterations) fires only near the end. Measured
+     * on Jeff's Half Year Sharpe model Dec 19, 2026: best
+     * objective found by ~3,000 iterations, then ~4,800 more
+     * iterations / ~260,000 evaluations with no improvement at
+     * all. Capping each round at 400 gradient iterations bounds
+     * the whole solve at 8 rounds * 400 = 3,200 iterations plus
+     * polish, and the restart-from-best between rounds loses
+     * little: L-BFGS re-converges in tens of iterations, and the
+     * best feasible point is retained across rounds regardless.
+     * Nelder-Mead is exempt: its test problems legitimately
+     * improve after gaps of thousands of simplex steps, and the
+     * stagnation stop already bounds it.
+     */
+    SOLVER_GRADIENT_ROUND_ITERATION_LIMIT: 400,
+    /**
      * Outer rounds before the "no improvement" polish may end a
      * solve, when there is no projector. The penalty method needs
      * several rounds before the feasible optimum can win: while rho

@@ -2481,6 +2481,77 @@ describe('gradient mapping and L-BFGS', () => {
             10,
         );
     });
+
+    it('finds a feasible optimum from an infeasible start (ratio objective, volatility cap violated)', async () => {
+        // Regression for Jeff's Dec 19, 2026 report: a 19-variable
+        // risk-adjusted-return maximization whose start violates
+        // the volatility cap (22.4% vs 20%) ended "Infeasible"
+        // after 10,000 iterations / 579,938 evaluations, best
+        // violation still 0.00048. Root cause: at rho = 1 the
+        // squared-penalty gradient for a small violation is
+        // negligible next to the objective gradient, so the inner
+        // search improved the objective along the infeasible
+        // ridge and the outer round (rho growth) never advanced.
+        // The infeasible inner-iteration cap forces rho to grow.
+        // This synthetic analogue uses obviously fake returns: a
+        // one-factor covariance, equal-weight start summing to 1
+        // with volatility above the 20% cap. Scaling the start
+        // down is trivially feasible, so a feasible optimum
+        // certainly exists and must be found, quickly.
+        const n = 19;
+        const mu = Array.from({ length: n }, (_v, i) => 0.0004 + 0.00006 * ((i * 7) % 11));
+        const sigma = Array.from({ length: n }, (_v, i) => 0.009 + 0.0011 * ((i * 5) % 13));
+        const beta = Array.from({ length: n }, (_v, i) => 0.6 + 0.07 * ((i * 3) % 9));
+        const evaluate = (x: number[]): SolverEvaluation => {
+            const annualReturn = x.reduce((sum, v, i) => sum + v * (mu[i] ?? 0), 0) * 365;
+            let variance = 0;
+            for (let i = 0; i < n; i++) {
+                for (let j = 0; j < n; j++) {
+                    const covariance =
+                        (beta[i] ?? 0) * (beta[j] ?? 0) * 0.0002 +
+                        (i === j ? (sigma[i] ?? 0) ** 2 : 0);
+                    variance += (x[i] ?? 0) * covariance * (x[j] ?? 0);
+                }
+            }
+            const volatility = Math.sqrt(Math.max(variance, 0)) * Math.sqrt(365);
+            return {
+                objective: (annualReturn - 0.04) / volatility,
+                violations: [
+                    ...x.map((v) => Math.max(0, -v)),
+                    Math.max(0, x.reduce((a, b) => a + b, 0) - 1),
+                    Math.max(0, volatility - 0.2),
+                ],
+            };
+        };
+        const initial = Array.from({ length: n }, () => 1 / n);
+        const start = evaluate(initial);
+        // The start really is infeasible on the volatility cap,
+        // and scaling it to 80% really is feasible — the two
+        // facts that make "Infeasible" a wrong answer here.
+        expect(Math.max(...start.violations)).toBeGreaterThan(0.005);
+        const scaled = evaluate(initial.map((v) => v * 0.8));
+        expect(Math.max(...scaled.violations)).toBe(0);
+        const solver = await createSolver({
+            goal: 'max',
+            initial,
+            lowerBounds: initial.map(() => 0),
+            upperBounds: initial.map(() => null),
+            evaluate,
+            project: (x: number[]) => {
+                const clamped = x.map((v) => Math.max(0, v));
+                const sum = clamped.reduce((a, b) => a + b, 0);
+                return sum > 1 ? clamped.map((v) => v / sum) : clamped;
+            },
+        });
+        await runToCompletion(solver);
+        const state = solver.getState();
+        expect(state.status).not.toBe('infeasible');
+        expect(state.bestViolation).toBeLessThanOrEqual(CONFIG.SOLVER_FEASIBILITY_TOLERANCE);
+        // Better than the trivially scaled-down start, and found
+        // without burning the iteration budget.
+        expect(state.bestObjective ?? Number.NaN).toBeGreaterThan(scaled.objective ?? Number.NaN);
+        expect(state.iterations).toBeLessThan(2000);
+    });
 });
 
 describe('line search', () => {

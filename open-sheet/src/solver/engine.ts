@@ -212,6 +212,16 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
     let iterations = 0;
     let evaluations = 0;
     let outerRound = 0;
+    /**
+     * Iteration at which the current penalty round began. While no
+     * feasible point exists, a round may run at most
+     * SOLVER_INFEASIBLE_INNER_ITERATION_LIMIT iterations before the
+     * penalty grows (see the config comment — an uncapped inner
+     * search from an infeasible start can grind along the
+     * infeasible ridge for the whole budget at rho = 1, where the
+     * squared-penalty gradient is negligible).
+     */
+    let roundStartIteration = 0;
     let rho = CONFIG.SOLVER_INITIAL_PENALTY;
     let previousRoundObjective: number | null = null;
     let cancelled = false;
@@ -692,6 +702,22 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         return center.map((sum) => sum / dimension);
     };
 
+    /**
+     * True when the current penalty round has run its infeasible
+     * inner-iteration budget without finding a feasible point.
+     * The caller then advances the outer round so rho grows —
+     * approximate inner solves are all the penalty method needs,
+     * and growing rho is the only force that reliably crosses a
+     * small violation into feasibility (see the config comment
+     * on SOLVER_INFEASIBLE_INNER_ITERATION_LIMIT). Once any
+     * feasible point exists the cap lifts: the inner search may
+     * run to convergence, as it always has.
+     */
+    const infeasibleRoundExhausted = (): boolean =>
+        bestFeasible === null &&
+        iterations - roundStartIteration >=
+            CONFIG.SOLVER_INFEASIBLE_INNER_ITERATION_LIMIT;
+
     /** Advance one outer penalty round; returns true when the solve ends. */
     const advanceOuterRound = async (): Promise<boolean> => {
         const bestObjective = bestFeasible?.objective ?? null;
@@ -741,6 +767,7 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         }
         previousRoundObjective = bestObjective;
         outerRound += 1;
+        roundStartIteration = iterations;
         rho *= CONFIG.SOLVER_PENALTY_GROWTH;
         const restart =
             bestFeasible?.x ?? bestInfeasible?.x ?? clamp([...options.initial]);
@@ -1312,6 +1339,22 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
             gradientStalled = true;
             return advanceOuterRound();
         }
+        if (infeasibleRoundExhausted()) {
+            // Still no feasible point after this round's inner
+            // budget: grow the penalty instead of grinding along
+            // the infeasible ridge at the current rho.
+            return advanceOuterRound();
+        }
+        if (
+            iterations - roundStartIteration >=
+            CONFIG.SOLVER_GRADIENT_ROUND_ITERATION_LIMIT
+        ) {
+            // Approximate inner solve done: advance the penalty
+            // round rather than accepting microscopic plateau
+            // steps for thousands of iterations (see the config
+            // comment). The best feasible point carries over.
+            return advanceOuterRound();
+        }
         if (
             bestFeasible !== null &&
             iterations - lastImprovementIteration >= stagnationLimit
@@ -1420,6 +1463,12 @@ export async function createSolver(options: SolverOptions): Promise<Solver> {
         sortSimplex();
         if (converged() && (await advanceOuterRound())) {
             return true;
+        }
+        if (infeasibleRoundExhausted()) {
+            // Same infeasible inner budget as the gradient method:
+            // grow the penalty rather than shrinking the simplex
+            // along the infeasible ridge at rho = 1.
+            return advanceOuterRound();
         }
         if (
             bestFeasible !== null &&
